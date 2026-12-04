@@ -5,11 +5,23 @@
     dir = "paper1"                        # its folder, if not the name (a thesis: "src/thesis")
     pages = 28                            # venue limits, if any (studykit.testing)
     abstract_words = 300
+    tables = "step3_outputs.tables"       # its generated-tables module (TABLES, OUT, render(name), and
+                                          # optionally macro(name), squash(text)); none if it has no tables
 
     [checks]                              # optional; these are the defaults
     names = ["GATE"]                      # named, not abbreviated: exempt from S1
     overfull_pt = 1.0
     min_text_pt = 6.5
+    machine_paths_allow = []              # globs of tracked files allowed to hold a machine path
+    machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # globs the scan skips
+
+    [release]                             # optional; the checks run with `pytest -m release`
+    study = "study"                       # a module with ALWAYS and status(): a list of rows, each a dict
+                                          # with family, command, done, missing, blocked, imported; set it
+                                          # only in a repository whose status() returns them
+
+    [fresh_clone]                         # optional; the slow test of the last commit in a clean clone
+    command = "python -m pytest -q -m 'not slow and not release'"   # the default
 
     [rules]
     copy = "report/writing-rules.md"      # where `python -m studykit update` puts the core rules
@@ -19,7 +31,8 @@ The root is the nearest directory at or above the working directory that holds k
 import tomllib
 from pathlib import Path
 
-DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5}
+DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "machine_paths_allow": [],
+            "machine_paths_exclude": ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]}
 
 
 def root(start=None):

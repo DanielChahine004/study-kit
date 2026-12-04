@@ -9,3 +9,9 @@ def pytest_report_header(config):
         return status_line()
     except Exception:
         return None
+
+
+def pytest_configure(config):
+    for line in ("slow: a test that runs a real computation rather than checking a declaration",
+                 "release: a check that holds only for a finished study (run with -m release, before submission)"):
+        config.addinivalue_line("markers", line)

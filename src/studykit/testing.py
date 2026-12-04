@@ -16,15 +16,28 @@ editing the kit.
 - rules:    the repository's copy of the core writing rules is the kit's
 - references: the generated bibliography is current, cites what the paper cites, and every
             entry is its DOI's record (where report/references.txt exists)
+- tables:   each paper that sets `tables = "<module>"` in kit.toml: its generated tables are current
+            and the manuscript uses every one
+- overleaf: every paper's sources.tex survives the trip to Overleaf and back
+- release:  with `[release] study = "<module>"` in kit.toml, marked `release` (pytest -m release):
+            nothing the paper rests on is imported, missing or blocked
+- machine paths: no tracked file names a home directory or machine path; relax with
+            `[checks] machine_paths_allow` / `machine_paths_exclude` in kit.toml
+- fresh clone: marked `slow`: the last commit, cloned clean with an empty HOME, passes the fast tests
+            (command in `[fresh_clone] command`)
 """
+import fnmatch
+import importlib
+import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from studykit import config, rules
+from studykit import config, fresh, rules
 
 _CFG = config.load()
 ROOT = _CFG["root"]
@@ -312,3 +325,157 @@ def test_live_record_renders_as_cached(key, doi, over):
     live = R.render_one(key, doi, over, R.slim(R.fetch(doi)))
     cached = R.render_one(key, doi, over, R.load_cache()[doi.lower()])
     assert live == cached, f"{key}: the registry record changed; review it, then run --refresh"
+
+
+# --- tables: kit.toml [papers.X] tables = "<module>" --------------------------------------
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+def _tables_module(paper):
+    return importlib.import_module(_CFG["papers"][paper]["tables"])
+
+
+def _table_cases():
+    """(paper, table) pairs; a tables module that will not import gives one case that fails with why."""
+    cases = []
+    for p in PAPERS:
+        if "tables" in _CFG["papers"][p]:
+            try:
+                cases += [(p, n) for n in _tables_module(p).TABLES]
+            except Exception as e:
+                cases.append((p, f"!{type(e).__name__}: {e}"))
+    return cases
+
+
+def _broken(name):
+    if name.startswith("!"):
+        pytest.fail(f"kit.toml's tables module does not import: {name[1:]}", pytrace=False)
+
+
+def _manuscript(paper):
+    """main.tex and its sections, each \\fact replaced by its value when the paper has facts, squashed."""
+    d = ROOT / config.paper_dir(paper, _CFG)
+    text = "\n".join([(d / "main.tex").read_text(), *(f.read_text() for f in sorted((d / "sections").glob("*.tex")))])
+    if "facts" in _CFG["papers"][paper]:
+        from studykit import sources as S
+        text = S.expand(text, S.facts(paper))
+    squash = getattr(_tables_module(paper), "squash", None)
+    return squash(text) if squash else re.sub(r"\s+", " ", re.sub(r"(?<!\\)%.*", "", text))
+
+
+@pytest.mark.parametrize("paper,name", _table_cases(), ids=str)
+def test_generated_table_is_current(paper, name):
+    _broken(name)
+    mod, d = _tables_module(paper), config.paper_dir(paper, _CFG)
+    assert (mod.OUT / f"{name}.tex").read_text() == mod.render(name), \
+        f"{d}/tables/{name}.tex is stale: run the tables script ({_CFG['papers'][paper]['tables']})"
+
+
+@pytest.mark.parametrize("paper,name", _table_cases(), ids=str)
+def test_manuscript_uses_every_table(paper, name):
+    """A generated table nothing prints is dead weight: main.tex or a section inputs tables/<name>."""
+    _broken(name)
+    text, mod = _manuscript(paper), _tables_module(paper)
+    assert f"\\input{{tables/{name}}}" in text, f"{paper}: no part of the manuscript inputs tables/{name}"
+    if hasattr(mod, "macro"):
+        assert mod.macro(name) in text, f"{paper}: no part of the manuscript uses {mod.macro(name)}"
+
+
+# --- the trip to Overleaf and back -----------------------------------------------------------
+
+@pytest.mark.parametrize("paper", [p for p in PAPERS if (ROOT / config.paper_dir(p, _CFG) / "sources.tex").exists()], **_ids)
+def test_every_paper_survives_the_trip(paper):
+    """Flattening a paper's markup for Overleaf and putting it back returns every .tex file as it was."""
+    from studykit import overleaf as O
+    folder = ROOT / config.paper_dir(paper, _CFG)
+    m = O.Markup((folder / "sources.tex").read_text(), bool(O.NATBIB.search((folder / "main.tex").read_text())))
+    for f in sorted(folder.rglob("*.tex")):
+        if f.relative_to(folder).as_posix() in O.LEFT_OUT:
+            continue
+        marked = f.read_text()
+        plain, spans = m.flatten(marked)
+        assert all(O.in_comment(plain, x.start()) for x in O.MARKUP.finditer(plain)), f
+        assert O.unflatten(plain, spans, plain)[0] == marked, f
+
+
+# --- release: kit.toml [release] study = "<module>" ------------------------------------------
+
+_release = pytest.mark.skipif("study" not in _CFG.get("release", {}), reason="no [release] study in kit.toml")
+
+
+ROW_KEYS = ("family", "command", "done", "missing", "blocked", "imported")
+
+
+def _release_rows():
+    study = importlib.import_module(_CFG["release"]["study"])
+    rows = [r for r in study.status() if r["family"] not in study.ALWAYS]
+    lacking = sorted({k for r in rows for k in ROW_KEYS if k not in r})
+    assert not lacking, (f"{_CFG['release']['study']}.status() rows lack {lacking}; each row needs {list(ROW_KEYS)}. "
+                         f"Set [release] study in kit.toml only for a module whose status() returns them.")
+    return rows
+
+
+@pytest.mark.release
+@_release
+def test_nothing_is_imported():
+    """Before publishing, every result the paper rests on was made by this repository, from the
+    command the study declares (its JSON records the command: common.record() or stamp())."""
+    left = [(r["command"], r["imported"]) for r in _release_rows() if r["imported"]]
+    assert not left, ("results made elsewhere, rerun them here (pixi run study --rerun-imported):\n"
+                      + "\n".join(f"  {c}: {p}" for c, p in left))
+
+
+@pytest.mark.release
+@_release
+def test_nothing_is_missing_or_blocked():
+    left = [(r["command"], r["blocked"] or r["missing"]) for r in _release_rows() if not r["done"]]
+    assert not left, "not done:\n" + "\n".join(f"  {c}: {w}" for c, w in left)
+
+
+# --- machine paths ---------------------------------------------------------------------------
+
+MACHINE_PATH = re.compile(r"/home/[\w.-]+/|/Users/[\w.-]+/|/mnt/[a-z]/Users/|\b[A-Za-z]:(?:\\+|/)Users(?:\\+|/)|(?<![\w.])/[a-z]/Users/|~/opt/|~/Code/")
+
+
+def machine_paths(root, allow=(), exclude=()):
+    """["file:line: text"] for each line of a tracked text file that names a machine path."""
+    r = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True)
+    hits = []
+    for rel in filter(None, r.stdout.split("\0")):
+        if any(fnmatch.fnmatch(rel, g) for g in (*allow, *exclude)):
+            continue
+        f = Path(root) / rel
+        if not f.is_file() or b"\0" in f.read_bytes()[:8192]:
+            continue
+        for i, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
+            if MACHINE_PATH.search(line):
+                hits.append(f"{rel}:{i}: {line.strip()[:100]}")
+    return hits
+
+
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="not a git checkout")
+def test_no_machine_paths():
+    """A path that names one machine's home directory fails on every other machine."""
+    c = _CFG["checks"]
+    hits = machine_paths(ROOT, c["machine_paths_allow"], c["machine_paths_exclude"])
+    assert not hits, ("tracked files name a machine path:\n" + "\n".join(f"  {h}" for h in hits)
+                      + "\nUse a path relative to the repository, an argument or a kit.toml setting, "
+                        "or allow the file in kit.toml [checks] machine_paths_allow = [\"<glob>\"].")
+
+
+# --- a fresh clone ---------------------------------------------------------------------------
+
+@pytest.mark.slow
+@pytest.mark.skipif(bool(os.environ.get("STUDYKIT_FRESH")), reason="already inside the fresh-clone test")
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="not a git checkout")
+def test_fresh_clone():
+    """The last commit, cloned clean with an empty HOME, passes the fast tests: no file missing from
+    git, no reliance on the home directory. It reuses this Python environment, so it does not prove
+    the environment installs. Set [fresh_clone] command in kit.toml to change what runs."""
+    cmd = _CFG.get("fresh_clone", {}).get("command", "python -m pytest -q -m \"not slow and not release\"")
+    code, output = fresh.run(ROOT, cmd)
+    assert code == 0, (f"`{cmd}` failed in a clean clone (exit {code}). This test ran the last commit, not the "
+                       f"working tree, in a fresh clone with an empty HOME: commit what is missing, or stop "
+                       f"relying on the home directory. Tail of the output:\n" + output[-2000:])

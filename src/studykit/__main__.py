@@ -2,6 +2,8 @@
 python -m studykit rules      copy the installed kit's core rules to kit.toml's [rules] copy
 python -m studykit bump       pin pixi.toml to the newest release (then pixi install; `pixi run
                               kit-update` does all three)
+python -m studykit reflow [paths]   one line per prose paragraph, as Overleaf writes them (default: every
+                              paper's sections/*.tex)
 python -m studykit sync       before the tests: move to a newer release if one is out (asks GitHub
                               every run, under a second); never fails, and does nothing offline, in CI,
                               or with STUDYKIT_NO_UPDATE=1"""
@@ -13,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from studykit import REPO, __version__, config, rules
+from studykit import REPO, __version__, config, reflow, rules
 
 CACHE = Path.home() / ".cache" / "study-kit" / "latest.json"
 
@@ -94,4 +96,5 @@ def sync():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
-    {"status": lambda: print(status_line()), "rules": copy_rules, "bump": bump, "sync": sync}[cmd]()
+    {"status": lambda: print(status_line()), "rules": copy_rules, "bump": bump, "sync": sync,
+     "reflow": lambda: reflow.main(sys.argv[2:])}[cmd]()

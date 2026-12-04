@@ -10,6 +10,8 @@ markup, and nothing in Overleaf has to know about it.
     python -m studykit.overleaf pull [paper]             Overleaf's edits into the marked-up paper
     python -m studykit.overleaf pull [paper] --accept    the same, taking their text where it
                                                               changed a number or a citation
+    python -m studykit.overleaf init <project-id> [paper]  once: add the Overleaf remote and make the
+                                                              first (adopting) push
 
 push adds one commit on top of Overleaf's last, naming the repository commit it was made
 from ("Repository-Commit: <sha>"), and refuses while Overleaf holds edits not yet pulled.
@@ -27,7 +29,13 @@ report/overleaf-sync.json records the Overleaf commit last pulled, which lets th
 push go ahead.
 
 The first push to a project that holds files this repository never pushed needs
---adopt (scripts/overleaf-init.sh passes it).
+--adopt (init passes it).
+
+init is run once, after the first commit, on a project made in the browser (New Project -> Blank
+Project, delete its main.tex, Settings -> Compiler -> XeLaTeX, which tectonic agrees with; the
+project id is the hex string in its URL). Authentication is a Git token from Overleaf account
+settings, which git asks for on the first fetch (username `git`); keep it in a credential helper,
+never in the repository. Never `git push overleaf` by hand: that sends the whole study.
 """
 import difflib
 import json
@@ -445,11 +453,38 @@ def pull(paper, rem=None, root=ROOT, accept=False):
     return 0
 
 
+def init(project_id, paper=None, url=None, root=ROOT, rem=None):
+    """Wire the paper to an Overleaf project and make the first push, which replaces the files
+    a blank project ships with. url= points at another repository (the tests use a local one)."""
+    paper = paper or next(iter(PAPERS), None)
+    if paper not in PAPERS:
+        raise SystemExit(f"no paper `{paper}' in kit.toml; papers: {', '.join(PAPERS) or 'none'}")
+    rem = rem or remote(paper)
+    git("remote", "remove", rem, root=root, check=False)
+    git("remote", "add", rem, url or f"https://git@git.overleaf.com/{project_id}", root=root)
+    git("fetch", rem, root=root)
+    heads = [h.split("refs/heads/", 1)[1] for h in out("ls-remote", "--heads", rem, root=root).splitlines()]
+    if not heads:
+        raise SystemExit(f"{rem} has no branch: is the project id right?")
+    if heads[0] != "main":
+        print(f"note: {rem}'s branch is '{heads[0]}', not 'main'; push and pull assume main, so make "
+              f"the Overleaf project's default branch main (or rename it) before using them")
+    code = push(paper, rem, root, adopt=True)
+    print(f"\n{rem} ready (branch {heads[0]}). From now on: push after committing paper edits here, "
+          f"pull after editing in Overleaf, before pushing.")
+    return code
+
+
 def main(argv):
     args = [a for a in argv if not a.startswith("-")]
-    if not args or args[0] not in ("push", "pull"):
+    if not args or args[0] not in ("push", "pull", "init"):
         print(__doc__)
         return 2
+    if args[0] == "init":
+        if len(args) < 2:
+            print("usage: python -m studykit.overleaf init <project-id> [paper]")
+            return 2
+        return init(args[1], args[2] if len(args) > 2 else None)
     paper = args[1] if len(args) > 1 else next(iter(PAPERS))
     if args[0] == "push":
         return push(paper, adopt="--adopt" in argv)

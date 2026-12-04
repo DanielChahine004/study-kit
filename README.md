@@ -25,7 +25,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.2.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.4.0" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
@@ -41,6 +41,50 @@ abstract_words = 300
 [checks]
 names = ["GATE"]          # named, not abbreviated
 ```
+
+Settings. Tables and release are opt-in (off until set); the machine-path check and the fresh-clone
+test (marked `slow`) are on by default and are relaxed here:
+
+```toml
+[papers.paper]
+tables = "step3_outputs.tables"    # module with TABLES, OUT, render(name) [, macro(name), squash(text)]
+
+[release]
+study = "study"                    # module with ALWAYS and status() (rows with family, command, done,
+                                   # missing, blocked, imported): enables the `release` tests
+
+[fresh_clone]
+command = "python -m pytest -q -m 'not slow and not release'"     # the default
+
+[checks]
+machine_paths_allow = []           # globs of tracked files allowed to name a machine path
+machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # the default
+```
+
+## Commands
+
+- `python -m studykit.overleaf init <project-id> [paper]`: once, after the first commit, adds the
+  Overleaf remote and makes the first (adopting) push; `push` and `pull` follow (see the module's docstring).
+- `python -m studykit reflow [paths]`: one line per prose paragraph, as Overleaf's editor writes
+  them; with no paths, every paper's `sections/*.tex` from kit.toml. It fails if any word would move.
+- `studykit.fresh.run(root, command)`: runs a command on the last commit in a local clone, with an
+  empty `HOME`, no `PAPERSTORE`, `STUDYKIT_NO_UPDATE=1` and `STUDYKIT_FRESH=1`.
+
+## Checks added in 1.4
+
+- `test_generated_table_is_current`, `test_manuscript_uses_every_table`: for each paper with `tables`.
+- `test_every_paper_survives_the_trip`: each paper with a `sources.tex` goes to Overleaf and back unchanged.
+- `test_nothing_is_imported`, `test_nothing_is_missing_or_blocked` (marker `release`): only with `[release] study`.
+- `test_no_machine_paths`: no tracked text file names `/home/<user>/`, `/Users/<user>/`,
+  `/mnt/<drive>/Users/`, `X:\Users\` or `~/opt/`. Relax it with `machine_paths_allow` / `machine_paths_exclude`.
+- `test_fresh_clone` (marker `slow`): clones HEAD to a temporary folder, with an empty `HOME`, and runs
+  the `[fresh_clone] command`. It runs the last commit, not the working tree. Its limits: it reuses
+  the current Python environment, so it does not prove `pixi install` works; it catches files missing
+  from git and reliance on the home directory, not every dependency on the machine. The clone has no
+  paper build environment, so the build and page-limit tests skip there and a build input missing
+  from git is not caught. Set `[release]` only where `status()` returns the row keys above.
+
+The markers `slow` and `release` are registered by the kit's pytest plugin.
 
 ```python
 # tests/test_kit.py
@@ -59,5 +103,7 @@ A repository relaxes a check in `kit.toml`, never by editing the kit.
 
 ## Releasing
 
-Edit, bump `version` in `pyproject.toml` and `src/studykit/__init__.py`, commit,
+Run the kit's own tests first: from a repository with an environment with pytest, e.g.
+`cd ~/Code/study-template && PYTHONPATH=$HOME/Code/study-kit/src STUDYKIT_NO_UPDATE=1 pixi run python -m pytest -q $HOME/Code/study-kit/tests --rootdir $HOME/Code/study-kit -c /dev/null`.
+Then edit, bump `version` in `pyproject.toml` and `src/studykit/__init__.py`, commit,
 tag `vX.Y.Z`, push the tag.
