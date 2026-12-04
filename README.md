@@ -26,7 +26,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.7.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.8.0" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
@@ -49,7 +49,7 @@ test (marked `slow`) are on by default and are relaxed here:
 ```toml
 [papers.paper]
 tables = "step3_outputs.tables"    # module with TABLES, OUT, render(name) [, macro(name), squash(text)]
-purpose = "report/purpose-paper.md"   # the paper's purpose plan: turns on test_purpose_plan_covers_the_paper
+purpose = "report/purpose-paper.md"   # the paper's purpose plan (this path is the default); false leaves the paper unchecked
 
 [release]
 study = "study"                    # module with ALWAYS and status() (rows with family, command, done,
@@ -156,8 +156,10 @@ Job: <the section's job>
 
 - `python -m studykit purpose <paper>` prints a skeleton to stdout (headings, empty `Job:` lines, one empty
   numbered entry per paragraph with its first words as an HTML comment hint). It never writes a file.
-- `test_purpose_plan_covers_the_paper` runs **only for a paper that sets `purpose` in kit.toml**; with none
-  set it has no cases. It fails, listing every problem, when the file is missing; `Claim:` is empty; a
+- `test_purpose_plan_covers_the_paper` runs for **every paper**; the plan is `report/purpose-<paper>.md`
+  unless `purpose` names another file. Relax with `[papers.X] purpose = false` (one paper) or
+  `[checks] purpose_plan = false` (the repository). A heading `## Captions` may hold the caption purposes (W5).
+  It fails, listing every problem, when the file is missing; `Claim:` is empty; a
   `\section` has no `## ` heading (matched by title or `\label`, after dropping LaTeX commands, braces and
   case); a heading has no `Job:` or matches no section; the numbered entries of a section differ in number
   from the manuscript's paragraphs; or any `Job:` or numbered entry is empty (so an unfilled skeleton fails).

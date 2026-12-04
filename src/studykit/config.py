@@ -7,13 +7,14 @@
     abstract_words = 300
     tables = "step3_outputs.tables"       # its generated-tables module (TABLES, OUT, render(name), and
                                           # optionally macro(name), squash(text)); none if it has no tables
-    purpose = "report/purpose-paper.md"   # its purpose plan (writing rules W1-W7); the check runs only where this is set
+    purpose = "report/purpose-paper.md"   # its purpose plan (writing rules W1-W7); default report/purpose-<paper>.md; false: unchecked
 
     [checks]                              # optional; these are the defaults
     names = ["GATE"]                      # named, not abbreviated: exempt from S1
     overfull_pt = 1.0
     min_text_pt = 6.5
     panel_labels = true                   # figures of several panels letter them (a), (b), ... and captions name each
+    purpose_plan = true                   # every paper has a purpose plan (W5, W6); [papers.X] purpose = false exempts one
     panel_labels_allow = []               # figure labels or file stems whose caption need not name every panel
     machine_paths_allow = []              # globs of tracked files allowed to hold a machine path
     machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # globs the scan skips
@@ -37,7 +38,7 @@ The root is the nearest directory at or above the working directory that holds k
 import tomllib
 from pathlib import Path
 
-DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "panel_labels_allow": [],
+DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "purpose_plan": True, "panel_labels_allow": [],
             "machine_paths_allow": [],
             "machine_paths_exclude": ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]}
 

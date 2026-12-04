@@ -488,3 +488,18 @@ def test_the_skeleton_fails_until_filled_and_then_passes(tmp_path):
     filled = re.sub(r"^(\d+\.) <!--.*?-->", r"\1 point", filled, flags=re.M)
     assert purpose.problems(filled, secs) == []
 
+
+
+def test_purpose_plan_allows_a_captions_heading():
+    from studykit import purpose
+    tex = "\\begin{abstract}A.\\end{abstract}\n\\section{Method}\n\nOne paragraph.\n"
+    plan = "# Purpose plan: p\n\nClaim: c\n\n## Abstract\nJob: j\n1. s\n\n## Method\nJob: j\n1. p\n\n## Captions\nJob: j\n1. fig one\n"
+    assert purpose.problems(plan, purpose.sections(tex)) == []
+
+
+def test_a_block_of_setup_commands_is_not_a_paragraph():
+    from studykit import purpose
+    tex = ("\\section{Conclusion}\n\nOne paragraph of prose.\n\n"
+           "\\begin{appendices}\\counterwithin*{figure}{section}\\renewcommand{\\thefigure}{A}\n\n"
+           "\\textit{Objective.} A second paragraph.\n")
+    assert purpose.paragraphs(tex) == {"Conclusion": 2}

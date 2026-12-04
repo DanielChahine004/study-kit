@@ -65,7 +65,7 @@ The plan file is Markdown, one per paper (`python -m studykit purpose
        - <optional sentence-level purposes, indented bullets; not counted>
     2. <point of paragraph 2>
 
-A subsection has no entry of its own: its paragraphs count toward its
+Caption purposes go under a heading `## Captions`. A subsection has no entry of its own: its paragraphs count toward its
 section, in order. A paragraph is a block of prose between blank lines; a
 float, a display or a block of commands alone is not one.
 
@@ -502,8 +502,7 @@ The kit's tests (`studykit.testing`, collected by each repository's
 - figures: vector PDF in the papers' faces, drawn at the width it prints at,
   no legend over the data, no lettering under the minimum size; E7: panels
   lettered and each named by its letter in the caption;
-- W5 (sections and paragraphs) and W6, in a repository that names the file in
-  kit.toml (`purpose = ...`): the plan file exists, states the claim, and has a
+- W5 (sections and paragraphs) and W6, for every paper: the plan file exists, states the claim, and has a
   job for every section and a numbered, non-empty point for every paragraph of
   the manuscript;
 - the build: no undefined reference, no line into the margin, the venue's

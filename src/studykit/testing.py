@@ -16,7 +16,7 @@ editing the kit.
 - rules:    the repository's copy of the core writing rules is the kit's
 - references: the generated bibliography is current, cites what the paper cites, and every
             entry is its DOI's record (where report/references.txt exists)
-- purpose:  each paper that sets `purpose = "report/purpose-<paper>.md"`: the plan has a claim, a job for every
+- purpose:  every paper (relax: `[papers.X] purpose = false`, `[checks] purpose_plan = false`): the plan has a claim, a job for every
             section and a point for every paragraph (writing rules W5, W6); off for a paper that does not set it
 - panels:   a figure of several panels has each one named by letter in its caption
 - tables:   each paper that sets `tables = "<module>"` in kit.toml: its generated tables are current
@@ -309,14 +309,17 @@ def test_caption_names_every_panel(paper, figure, n, caption):
 
 # --- the purpose plan: W5, W6 ----------------------------------------------------------------
 
-@pytest.mark.parametrize("paper", [p for p in PAPERS if "purpose" in _CFG["papers"][p]], **_ids)
+@pytest.mark.parametrize("paper", [p for p in PAPERS if _CFG["checks"]["purpose_plan"]
+                                   and _CFG["papers"][p].get("purpose", True) is not False], **_ids)
 def test_purpose_plan_covers_the_paper(paper):
-    """Writing rules W5 and W6: the plan file named by kit.toml [papers.X] purpose exists, states the claim, gives
-    every section a job and every paragraph a point (the abstract: at least one sentence purpose). The
-    purposes themselves (W1-W4, W7) are judged by reading. A paper that sets no `purpose` is not checked."""
-    name = _CFG["papers"][paper]["purpose"]
+    """Writing rules W5 and W6: every paper has a plan file, report/purpose-<paper>.md unless kit.toml
+    [papers.X] purpose names another, that states the claim, gives every section a job and every paragraph
+    a point (the abstract: at least one sentence purpose). The purposes themselves (W1-W4, W7) are judged
+    by reading. Relax: [papers.X] purpose = false for one paper, [checks] purpose_plan = false for all."""
+    name = _CFG["papers"][paper].get("purpose") or f"report/purpose-{paper}.md"
     f = ROOT / name
-    assert f.is_file(), f"{paper}: the purpose plan {name} does not exist (python -m studykit purpose {paper} prints a skeleton)"
+    assert f.is_file(), (f"{paper}: the purpose plan {name} does not exist. `python -m studykit purpose {paper}` prints a "
+                         f"skeleton to fill in; to leave this paper unchecked set kit.toml [papers.{paper}] purpose = false")
     try:
         secs = purpose.sections(purpose.manuscript(ROOT / config.paper_dir(paper, _CFG)))
     except Exception as e:

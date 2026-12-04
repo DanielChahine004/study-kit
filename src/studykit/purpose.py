@@ -88,6 +88,7 @@ def _blocks(tex):
         t = b.replace("\x00", " ")
         for c in NOT_PROSE:
             t = re.sub(rf"\\{c}(?![a-zA-Z])\*?(?:\[[^\]]*\])*(?:\{{[^}}]*\}})?", " ", t)
+        t = re.sub(r"\\[a-zA-Z]+\*?(?:\{[^\s{}]*\})+", " ", t)   # \begin{appendices}, \counterwithin*{figure}{section}: commands, not prose
         t = re.sub(r"\\[a-zA-Z]+\*?", " ", t)
         t = re.sub(r"\$[^$]*\$", " ", t)
         if re.search(r"[A-Za-z]{2,}", t) and not (after_display and (t.lstrip()[:1].islower() or b.lstrip().startswith("\\noindent"))):
@@ -201,7 +202,7 @@ def problems(plan_text, secs):
             bad.append(f"section '{s['heading']}': the plan has {len(s['entries'])} paragraph points but the manuscript "
                        f"has {len(blocks)} paragraphs. Change the plan first, then the text (W4)")
     for s in plan["sections"]:
-        if norm(s["heading"]) != "abstract" and id(s) not in used:
+        if norm(s["heading"]) not in ("abstract", "captions") and id(s) not in used:
             bad.append(f"plan heading '{s['heading']}' matches no \\section of the manuscript")
     return bad
 
