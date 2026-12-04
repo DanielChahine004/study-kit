@@ -7,6 +7,7 @@ python -m studykit reflow [paths]   one line per prose paragraph, as Overleaf wr
 python -m studykit sync       before the tests: move to a newer release if one is out (asks GitHub
                               every run, under a second); never fails, and does nothing offline, in CI,
                               or with STUDYKIT_NO_UPDATE=1
+python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
 python -m studykit snapshot <folder> <source> [commit] [-- path ...]   stamped copy of another repo's
                               code (see snapshot.py)"""
 import json
@@ -17,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from studykit import REPO, __version__, config, reflow, rules, snapshot
+from studykit import REPO, __version__, config, purpose, reflow, rules, snapshot
 
 CACHE = Path.home() / ".cache" / "study-kit" / "latest.json"
 
@@ -107,4 +108,5 @@ def snapshot_cmd(args):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     {"status": lambda: print(status_line()), "rules": copy_rules, "bump": bump, "sync": sync,
-     "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:])}[cmd]()
+     "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
+     "purpose": lambda: purpose.main(sys.argv[2:])}[cmd]()

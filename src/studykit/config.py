@@ -7,6 +7,7 @@
     abstract_words = 300
     tables = "step3_outputs.tables"       # its generated-tables module (TABLES, OUT, render(name), and
                                           # optionally macro(name), squash(text)); none if it has no tables
+    purpose = "report/purpose-paper.md"   # its purpose plan (writing rules W1-W7); the check runs only where this is set
 
     [checks]                              # optional; these are the defaults
     names = ["GATE"]                      # named, not abbreviated: exempt from S1

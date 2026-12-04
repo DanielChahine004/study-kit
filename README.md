@@ -26,7 +26,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.6.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.7.0" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
@@ -49,6 +49,7 @@ test (marked `slow`) are on by default and are relaxed here:
 ```toml
 [papers.paper]
 tables = "step3_outputs.tables"    # module with TABLES, OUT, render(name) [, macro(name), squash(text)]
+purpose = "report/purpose-paper.md"   # the paper's purpose plan: turns on test_purpose_plan_covers_the_paper
 
 [release]
 study = "study"                    # module with ALWAYS and status() (rows with family, command, done,
@@ -127,6 +128,44 @@ A figure of several panels letters them (a), (b), (c) and its caption names each
   several images or subfigures in the float). A PDF saved earlier, and an image made elsewhere, carries no
   count and is not checked; regenerate the PDF to bring it under the check.
 - An image made outside the kit (a photo, a diagram) follows the rule by hand; no check sees inside it.
+
+## Purpose plan (1.7)
+
+Writing rules W1-W7 ask for a plan of purposes before a writeup is drafted: the paper's claim, each
+section's job, each paragraph's point. The plan is a Markdown file beside the paper, named per paper in kit.toml:
+
+```toml
+[papers.paper]
+purpose = "report/purpose-paper.md"
+```
+
+```
+# Purpose plan: <paper name>
+
+Claim: <the paper's claim in one sentence>
+
+## Abstract
+Job: <what the abstract must do>
+1. <purpose of sentence 1>
+
+## <section title as in \section{...}, or its label such as sec:method>
+Job: <the section's job>
+1. <point of paragraph 1>
+   - <optional sentence-level purposes, indented bullets; not counted>
+```
+
+- `python -m studykit purpose <paper>` prints a skeleton to stdout (headings, empty `Job:` lines, one empty
+  numbered entry per paragraph with its first words as an HTML comment hint). It never writes a file.
+- `test_purpose_plan_covers_the_paper` runs **only for a paper that sets `purpose` in kit.toml**; with none
+  set it has no cases. It fails, listing every problem, when the file is missing; `Claim:` is empty; a
+  `\section` has no `## ` heading (matched by title or `\label`, after dropping LaTeX commands, braces and
+  case); a heading has no `Job:` or matches no section; the numbered entries of a section differ in number
+  from the manuscript's paragraphs; or any `Job:` or numbered entry is empty (so an unfilled skeleton fails).
+  The Abstract needs a `Job:` and at least one entry, and its entries (sentences) are not counted against anything.
+- Paragraphs are counted by `studykit.purpose.paragraphs` (rule in its docstring): blocks of prose between
+  blank lines within a `\section`, subsections included; floats, displays and command-only blocks do not count;
+  a block after a display that opens in lower case ("where ...") continues the paragraph before it.
+  The purposes themselves (W1-W4, W7) are judged by reading.
 
 The markers `slow` and `release` are registered by the kit's pytest plugin.
 

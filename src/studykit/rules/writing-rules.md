@@ -20,6 +20,55 @@ its own examples. The annex may also
   core id.
 A reviewer reads both.
 
+## Purpose plan
+
+W1. Before a writeup is drafted, the purpose of each unit is named from the
+top down: the paper's claim, each section's job, each paragraph's point,
+each sentence's purpose. Each sentence is then written to do only its
+stated purpose. A sentence purpose reads like "abstract sentence 1 states
+the problem and why the problem matters, in 1 sentence, 2 at most".
+
+W2. The plan names purposes, not wording and not fixed sentence counts. A
+sentence count in the plan is a budget, not a quota.
+
+W3. Delete test. A sentence whose purpose cannot be named, or whose purpose
+repeats another sentence's purpose, is cut or merged.
+
+W4. The plan is a draft. When the content does not fit the plan, the plan
+changes first, then the text.
+
+W5. Every section and every paragraph has a purpose. Sentence-level
+purposes are required for the abstract, the introduction, the conclusion,
+figure captions and the first sentence of each paragraph.
+
+W6. The plan lives in a file beside the paper, `report/purpose-<paper>.md`,
+never in the paper itself.
+
+W7. A fresh-context reviewer is given the purpose plan and the text, and
+flags each sentence that does not do its stated job.
+
+The plan file is Markdown, one per paper (`python -m studykit purpose
+<paper>` prints a skeleton):
+
+    # Purpose plan: <paper name>
+
+    Claim: <the paper's claim in one sentence>
+
+    ## Abstract
+    Job: <what the abstract must do>
+    1. <purpose of sentence 1>
+    2. <purpose of sentence 2>
+
+    ## <section title as in \section{...}, or its label such as sec:method>
+    Job: <the section's job>
+    1. <point of paragraph 1>
+       - <optional sentence-level purposes, indented bullets; not counted>
+    2. <point of paragraph 2>
+
+A subsection has no entry of its own: its paragraphs count toward its
+section, in order. A paragraph is a block of prose between blank lines; a
+float, a display or a block of commands alone is not one.
+
 ## Evidence
 
 E1. Every number in the prose points at a table or figure printed in the
@@ -89,6 +138,17 @@ inside it.
 Violation: a three-panel figure whose caption says "Left, middle and
 right".
 Fix: "(a) Bound against length. (b) ... (c) ..."
+
+E8. A figure is preferred to text wherever a figure is easier for a reader
+to interpret: a chart for a result, a schematic for a method or a pipeline,
+a diagram for a geometry. Figures are welcome, and not every result or
+method needs one. Before a paragraph that describes a result, a comparison
+or a procedure is written, ask whether a figure would be easier to
+interpret there. Stop adding figures when another figure would crowd the
+paper or dilute the main figures. The text states the point of a figure and
+tells the reader what to look at, and does not repeat in words what the
+figure already shows. Exact values that a reader looks up stay in a table,
+in an appendix beside the figure (with E6).
 
 ## Inference
 
@@ -442,11 +502,17 @@ The kit's tests (`studykit.testing`, collected by each repository's
 - figures: vector PDF in the papers' faces, drawn at the width it prints at,
   no legend over the data, no lettering under the minimum size; E7: panels
   lettered and each named by its letter in the caption;
+- W5 (sections and paragraphs) and W6, in a repository that names the file in
+  kit.toml (`purpose = ...`): the plan file exists, states the claim, and has a
+  job for every section and a numbered, non-empty point for every paragraph of
+  the manuscript;
 - the build: no undefined reference, no line into the margin, the venue's
   page and abstract limits.
 
 The register, definition and paragraph rules are decided by reading one
 file, by the agent that writes the prose and by the reviewer, as are T1-T10
-and S2-S9. E3, the outward half of E2, and the part of I1 that depends on
-what else has been published can only be checked against the literature,
-which the repository does not contain.
+and S2-S9. E8 is a matter of judgement, with no check. W1-W4, the
+sentence-level part of W5 and W7 are decided by reading too. E3, the outward
+half of E2, and the part of I1 that depends on what else has been published
+can only be checked against the literature, which the repository does not
+contain.

@@ -1,10 +1,11 @@
 """The kit's own checks: its rules ship, its figure style saves a clean figure and refuses a covered one."""
 import json
+import re
 import subprocess
 
 import pytest
 
-from studykit import fresh, reflow, rules, snapshot
+from studykit import fresh, purpose, reflow, rules, snapshot
 from studykit.figures import label_panels, legends_clear, panel_letters, panels, panels_labelled, pdf_panels, plt, save
 from studykit import testing
 from studykit.testing import figure_floats, letters_missing, machine_paths
@@ -353,3 +354,137 @@ def test_snapshot_from_a_url_stores_the_github_name(tmp_path):
     assert json.loads((tmp_path / "c/.snapshot.json").read_text())["source"] == "https://github.com/me/thing"
     snapshot.take("d", f"file://{repo}", root=tmp_path)
     assert (tmp_path / "d/a.py").exists() and json.loads((tmp_path / "d/.snapshot.json").read_text())["source"] == "r"
+
+
+# --- purpose plan ----------------------------------------------------------------------------
+
+MS = r"""
+\documentclass{article}
+\begin{document}
+\begin{abstract}
+One sentence. Another one.
+\end{abstract}
+Text before any section is in no section.
+
+\section{Introduction}
+\label{sec:intro}
+First paragraph
+over two lines.
+
+% a comment-only paragraph
+
+Second paragraph with an equation
+\begin{equation}
+a = b
+\end{equation}
+that continues it.
+
+\begin{figure}[t]
+\caption{A float alone is no paragraph.}
+\end{figure}
+
+\label{x}
+\FloatBarrier
+\input{tables/t}
+\newpage
+
+\section{Method \emph{used}}
+\subsection{Sub}
+Paragraph one of the method.
+
+\begin{equation}
+c = d
+\end{equation}
+
+where $c$ is defined here, so this continues the paragraph.
+
+\begin{itemize}
+\item an item
+
+\item another item
+\end{itemize}
+
+\subsection{Other}
+
+Paragraph in a subsection.
+
+\begin{table*}
+\caption{no}
+\end{table*}
+\appendix
+\section*{Appendix}
+Only one.
+"""
+
+
+def plan(**kw):
+    sec = {"Introduction": ("a job", ["p1", "p2"]), "Method used": ("a job", ["p1", "p2", "p3"]), "Appendix": ("a job", ["p1"])}
+    sec.update(kw.get("sections", {}))
+    out = ["# Purpose plan: p", "", "Claim: " + kw.get("claim", "the claim"), "", "## Abstract", "Job: a job", "1. s1", "2. s2"]
+    for h, (job, ents) in sec.items():
+        if h:
+            out += ["", f"## {h}", f"Job: {job}" if job else ""] + [f"{i}. {e}" for i, e in enumerate(ents, 1)]
+    return "\n".join(out) + "\n"
+
+
+def test_paragraphs_count_prose_blocks_by_section():
+    assert purpose.paragraphs(MS) == {"Introduction": 2, "Method \\emph{used}": 3, "Appendix": 1}
+    (title, label, blocks), *_ = purpose.sections(MS)
+    assert (title, label) == ("Introduction", "sec:intro") and blocks[0] == "First paragraph over two lines."
+
+
+def test_the_purpose_check_passes_a_matching_plan_and_accepts_a_label_heading():
+    secs = purpose.sections(MS)
+    assert purpose.problems(plan(), secs) == []
+    assert purpose.problems(plan(sections={"sec:intro": ("job", ["a", "b"]), "Introduction": (None, [])}).replace(
+        "## Introduction\n\n", ""), secs) == []
+
+
+@pytest.mark.parametrize("kw,message", [
+    ({"claim": ""}, "no non-empty `Claim:`"),
+    ({"sections": {"Introduction": ("", ["p1", "p2"])}}, "'Introduction' has no `Job:`"),
+    ({"sections": {"Method used": ("j", ["p1", "p2"])}}, "plan has 2 paragraph points but the manuscript has 3 paragraphs. Change the plan first, then the text"),
+    ({"sections": {"Method used": ("j", ["p1", "", "p3"])}}, "1 empty numbered entry"),
+    ({"sections": {"Results": ("j", ["p1"])}}, "plan heading 'Results' matches no \\section"),
+])
+def test_the_purpose_check_names_each_failure(kw, message):
+    bad = purpose.problems(plan(**kw), purpose.sections(MS))
+    assert any(message in b for b in bad), bad
+
+
+def test_the_purpose_check_needs_the_abstract_and_every_section():
+    secs = purpose.sections(MS)
+    no_abs = plan().replace("## Abstract\nJob: a job\n1. s1\n2. s2\n", "")
+    assert any("no `## Abstract`" in b for b in purpose.problems(no_abs, secs))
+    assert any("Abstract has no numbered" in b for b in purpose.problems(plan().replace("1. s1\n2. s2\n", ""), secs))
+    assert any("\\section{Appendix} has no" in b for b in purpose.problems(plan().replace("## Appendix", "## Other"), secs))
+
+
+def test_the_missing_plan_file_is_one_failing_case(tmp_path, monkeypatch):
+    d = tmp_path / "p"
+    d.mkdir()
+    (d / "main.tex").write_text(MS)
+    cfg = {"papers": {"p": {"purpose": "report/purpose-p.md"}}, "checks": {}}
+    monkeypatch.setattr(testing, "ROOT", tmp_path)
+    monkeypatch.setattr(testing, "_CFG", cfg)
+    with pytest.raises(AssertionError, match=r"purpose-p.md does not exist.*python -m studykit purpose p"):
+        testing.test_purpose_plan_covers_the_paper("p")
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report/purpose-p.md").write_text(plan(sections={"Method used": ("j", ["p1"])}))
+    with pytest.raises(AssertionError, match="has 3 paragraphs"):
+        testing.test_purpose_plan_covers_the_paper("p")
+    (tmp_path / "report/purpose-p.md").write_text(plan())
+    testing.test_purpose_plan_covers_the_paper("p")
+
+
+def test_the_skeleton_fails_until_filled_and_then_passes(tmp_path):
+    (tmp_path / "main.tex").write_text(MS)
+    skel = purpose.skeleton("p", purpose.manuscript(tmp_path))
+    assert skel.count("<!--") == 2 + 6 and "1. <!-- First paragraph over two lines. -->" in skel
+    secs = purpose.sections(MS)
+    assert len(purpose.problems(skel, secs)) >= 5          # claim, jobs and every empty entry
+    filled = re.sub(r"^Claim: ", "Claim: c", skel, flags=re.M)
+    filled = re.sub(r"^Job: ", "Job: j", filled, flags=re.M)
+    filled = re.sub(r"^(\d+\.) <!--.*?-->", r"\1 point", filled, flags=re.M)
+    assert purpose.problems(filled, secs) == []
+
