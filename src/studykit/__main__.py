@@ -6,7 +6,9 @@ python -m studykit reflow [paths]   one line per prose paragraph, as Overleaf wr
                               paper's sections/*.tex)
 python -m studykit sync       before the tests: move to a newer release if one is out (asks GitHub
                               every run, under a second); never fails, and does nothing offline, in CI,
-                              or with STUDYKIT_NO_UPDATE=1"""
+                              or with STUDYKIT_NO_UPDATE=1
+python -m studykit snapshot <folder> <source> [commit] [-- path ...]   stamped copy of another repo's
+                              code (see snapshot.py)"""
 import json
 import os
 import re
@@ -15,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from studykit import REPO, __version__, config, reflow, rules
+from studykit import REPO, __version__, config, reflow, rules, snapshot
 
 CACHE = Path.home() / ".cache" / "study-kit" / "latest.json"
 
@@ -94,7 +96,15 @@ def sync():
     print(f"study-kit updated v{__version__} -> {new}: commit pixi.toml, pixi.lock and the rules copy")
 
 
+def snapshot_cmd(args):
+    paths = args[args.index("--") + 1:] if "--" in args else []
+    args = args[:args.index("--")] if "--" in args else args
+    if not 2 <= len(args) <= 3:
+        sys.exit("usage: python -m studykit snapshot <folder> <source> [commit] [-- path ...]")
+    snapshot.take(args[0], args[1], *args[2:], paths=paths)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     {"status": lambda: print(status_line()), "rules": copy_rules, "bump": bump, "sync": sync,
-     "reflow": lambda: reflow.main(sys.argv[2:])}[cmd]()
+     "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:])}[cmd]()

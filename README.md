@@ -25,7 +25,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.4.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.5.0" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
@@ -70,6 +70,25 @@ machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "corresponde
 - `studykit.fresh.run(root, command)`: runs a command on the last commit in a local clone, with an
   empty `HOME`, no `PAPERSTORE`, `STUDYKIT_NO_UPDATE=1` and `STUDYKIT_FRESH=1`.
 
+- `python -m studykit snapshot <folder> <source> [commit] [-- path ...]`: a stamped copy of another
+  repository's code (see below).
+
+## Snapshots
+
+A paper repository keeps a frozen copy of the code behind its results (say `code/slab_g4`) so it runs
+from a fresh clone. The command empties the folder, extracts `git archive` of the source (a local
+checkout or a git URL, given only on the command line) at the commit (default HEAD), optionally only
+the given paths, and writes `.snapshot.json`: the source's GitHub URL (never a local path), the full
+commit hash, the paths and a sha256 of the folder's files. List the folders in `kit.toml`:
+
+```toml
+[snapshots]
+folders = ["code/slab_g4", "code/gate"]
+```
+
+`test_snapshot_matches_its_stamp` fails when a copied file was edited, added or removed. It proves the
+copy equals what the stamp recorded; it does not re-fetch the source to compare.
+
 ## Checks added in 1.4
 
 - `test_generated_table_is_current`, `test_manuscript_uses_every_table`: for each paper with `tables`.
@@ -104,6 +123,6 @@ A repository relaxes a check in `kit.toml`, never by editing the kit.
 ## Releasing
 
 Run the kit's own tests first: from a repository with an environment with pytest, e.g.
-`cd ~/Code/study-template && PYTHONPATH=$HOME/Code/study-kit/src STUDYKIT_NO_UPDATE=1 pixi run python -m pytest -q $HOME/Code/study-kit/tests --rootdir $HOME/Code/study-kit -c /dev/null`.
+`cd <a repository that uses the kit> && KIT=<path to this checkout> && PYTHONPATH=$KIT/src STUDYKIT_NO_UPDATE=1 pixi run python -m pytest -q $KIT/tests --rootdir $KIT -c /dev/null`
 Then edit, bump `version` in `pyproject.toml` and `src/studykit/__init__.py`, commit,
 tag `vX.Y.Z`, push the tag.

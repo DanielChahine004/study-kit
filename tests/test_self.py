@@ -1,9 +1,10 @@
 """The kit's own checks: its rules ship, its figure style saves a clean figure and refuses a covered one."""
+import json
 import subprocess
 
 import pytest
 
-from studykit import fresh, reflow, rules
+from studykit import fresh, reflow, rules, snapshot
 from studykit.figures import legends_clear, plt, save
 from studykit.testing import machine_paths
 
@@ -127,3 +128,62 @@ def test_more_machine_path_forms_and_a_git_failure(tmp_path):
     plain.mkdir()
     with pytest.raises(subprocess.CalledProcessError):
         machine_paths(plain)
+
+
+# --- snapshots -------------------------------------------------------------------------------
+
+def commit_all(repo, files):
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    for args in (["add", "."], ["commit", "-qm", "c"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_snapshot_is_stamped_and_checked(tmp_path):
+    repo = repo_with(tmp_path, {"a.py": "1\n"})
+    full = commit_all(repo, {"src/b.py": "2\n"})
+    dest = tmp_path / "paper"
+    snapshot.take("code/x", repo, "HEAD", root=dest)
+    folder = dest / "code/x"
+    stamp = json.loads((folder / ".snapshot.json").read_text())
+    assert stamp["commit"] == full and len(full) == 40 and "paths" not in stamp
+    assert stamp["source"] == "r" and "/" not in json.dumps(stamp).replace(stamp["sha256"], "")
+    assert snapshot.check(folder) == []
+    (folder / "__pycache__").mkdir()
+    (folder / "__pycache__/x.pyc").write_bytes(b"junk")
+    assert snapshot.check(folder) == []
+    (folder / "a.py").write_text("edited\n")
+    assert "no longer matches its stamp" in snapshot.check(folder)[0]
+    (folder / "a.py").write_text("1\n")
+    (folder / "extra.py").write_text("x")
+    assert snapshot.check(folder) != []
+    (folder / "extra.py").unlink()
+    (folder / "src/b.py").unlink()
+    assert snapshot.check(folder) != []
+    assert ".snapshot.json" in snapshot.check(tmp_path)[0]
+
+
+def test_snapshot_paths_and_a_newer_commit(tmp_path):
+    repo = repo_with(tmp_path, {"a.py": "1\n"})
+    commit_all(repo, {"src/b.py": "2\n", "docs/c.md": "3\n"})
+    snapshot.take("c", repo, paths=["src"], root=tmp_path)
+    assert sorted(p.name for p in (tmp_path / "c").iterdir()) == [".snapshot.json", "src"]
+    assert json.loads((tmp_path / "c/.snapshot.json").read_text())["paths"] == ["src"]
+    commit_all(repo, {"a.py": "new\n"})
+    subprocess.run(["git", "rm", "-q", "a.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "rm"], cwd=repo, check=True)
+    snapshot.take("c", repo, "HEAD~1", root=tmp_path)
+    assert (tmp_path / "c/a.py").read_text() == "new\n" and (tmp_path / "c/src/b.py").exists()
+    snapshot.take("c", repo, root=tmp_path)
+    assert not (tmp_path / "c/a.py").exists() and (tmp_path / "c/src/b.py").exists() and snapshot.check(tmp_path / "c") == []
+
+
+def test_snapshot_from_a_url_stores_the_github_name(tmp_path):
+    repo = repo_with(tmp_path, {"a.py": "1\n"})
+    subprocess.run(["git", "remote", "add", "origin", "git@github.com:me/thing.git"], cwd=repo, check=True)
+    snapshot.take("c", repo, root=tmp_path)
+    assert json.loads((tmp_path / "c/.snapshot.json").read_text())["source"] == "https://github.com/me/thing"
+    snapshot.take("d", f"file://{repo}", root=tmp_path)
+    assert (tmp_path / "d/a.py").exists() and json.loads((tmp_path / "d/.snapshot.json").read_text())["source"] == "r"

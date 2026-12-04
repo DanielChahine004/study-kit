@@ -23,6 +23,9 @@
     [fresh_clone]                         # optional; the slow test of the last commit in a clean clone
     command = "python -m pytest -q -m 'not slow and not release'"   # the default
 
+    [snapshots]                           # optional; frozen copies of other repositories' code (studykit.snapshot)
+    folders = ["code/slab_g4", "code/gate"]   # each must match its .snapshot.json; default: none
+
     [rules]
     copy = "report/writing-rules.md"      # where `python -m studykit update` puts the core rules
 

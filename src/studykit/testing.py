@@ -23,6 +23,7 @@ editing the kit.
             nothing the paper rests on is imported, missing or blocked
 - machine paths: no tracked file names a home directory or machine path; relax with
             `[checks] machine_paths_allow` / `machine_paths_exclude` in kit.toml
+- snapshots: each folder in `[snapshots] folders` still matches its .snapshot.json stamp
 - fresh clone: marked `slow`: the last commit, cloned clean with an empty HOME, passes the fast tests
             (command in `[fresh_clone] command`)
 """
@@ -37,7 +38,7 @@ from pathlib import Path
 
 import pytest
 
-from studykit import config, fresh, rules
+from studykit import config, fresh, rules, snapshot
 
 _CFG = config.load()
 ROOT = _CFG["root"]
@@ -479,3 +480,12 @@ def test_fresh_clone():
     assert code == 0, (f"`{cmd}` failed in a clean clone (exit {code}). This test ran the last commit, not the "
                        f"working tree, in a fresh clone with an empty HOME: commit what is missing, or stop "
                        f"relying on the home directory. Tail of the output:\n" + output[-2000:])
+
+
+# --- snapshots -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("folder", _CFG.get("snapshots", {}).get("folders", []), **_ids)
+def test_snapshot_matches_its_stamp(folder):
+    """The copy of another repository's code equals what its stamp recorded (it does not re-fetch the source)."""
+    problems = snapshot.check(ROOT / folder)
+    assert problems == [], "\n".join(problems)
