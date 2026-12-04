@@ -16,6 +16,7 @@ editing the kit.
 - rules:    the repository's copy of the core writing rules is the kit's
 - references: the generated bibliography is current, cites what the paper cites, and every
             entry is its DOI's record (where report/references.txt exists)
+- panels:   a figure of several panels has each one named by letter in its caption
 - tables:   each paper that sets `tables = "<module>"` in kit.toml: its generated tables are current
             and the manuscript uses every one
 - overleaf: every paper's sources.tex survives the trip to Overleaf and back
@@ -177,6 +178,131 @@ def test_figures_are_vector_pdf_in_the_papers_faces_at_print_size(paper):
         assert not stray, f"{rel}: letters in {stray}; use studykit.figures"
     for f in (ROOT / config.paper_dir(paper, _CFG) / "figures").glob("[!.]*"):
         assert f.suffix == ".pdf", f"{f.relative_to(ROOT)}: figures are vector PDF"
+
+
+def _braced(text, start):
+    """The text of the {...} group opening at text[start], nested braces included, or None."""
+    depth = 0
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0) if text[i - 1:i] != "\\" else 0
+        if depth == 0:
+            return text[start + 1:i]
+    return None
+
+
+def _caption_of(text):
+    """The caption's long text: after \\caption, any [short form] (brackets and braces balanced) is skipped."""
+    m = re.search(r"\\caption\s*", text)
+    if not m:
+        return ""
+    i = m.end()
+    if text[i:i + 1] == "[":
+        brace = square = 0
+        for i in range(i, len(text)):
+            brace += {"{": 1, "}": -1}.get(text[i], 0)
+            if brace == 0:
+                square += {"[": 1, "]": -1}.get(text[i], 0)
+                if square == 0:
+                    i += 1
+                    break
+        while text[i:i + 1].isspace():
+            i += 1
+    return (_braced(text, i) or "") if text[i:i + 1] == "{" else ""
+
+
+def figure_floats(tex):
+    """Each figure environment of the text (comments ignored) as {label, files, subfigures, caption}.
+    The label and caption are the outer figure's, not a subfigure's."""
+    tex = re.sub(r"(?<!\\)%.*", "", tex)
+    out = []
+    for m in re.finditer(r"\\begin\{(figure\*?)\}(.*?)\\end\{\1\}", tex, re.S):
+        body = m.group(2)
+        subs = len(re.findall(r"\\begin\{subfigure\}|\\subfloat", body))
+        outer = re.sub(r"\\begin\{subfigure\}.*?\\end\{subfigure\}", "", body, flags=re.S)
+        label = re.search(r"\\label\{([^}]*)\}", outer)
+        out.append({"label": label.group(1) if label else "",
+                    "files": re.findall(r"\\(?:studyfig|includegraphics)(?:\[[^\]]*\])?\{([^}#]+)\}", body),
+                    "subfigures": subs, "caption": _caption_of(outer)})
+    return out
+
+
+def letters_missing(caption, n):
+    """The letters among the first n that the caption does not mention: (a), or a range such as
+    (a to c), (a--c), (a-c), (a)--(c), (a) to (c), or a list (a, b and c). Math, a (x) after a \\ref and one
+    after "Fig. 3" refer to something else and do not count; ~ and \\, are spaces."""
+    t = re.sub(r"\$[^$]*\$|\\\(.*?\\\)", " ", caption)
+    t = re.sub(r"\\(?:[cC]|auto|eq)?ref\{[^}]*\}\s*\([a-z]\)|\b(?:Figs?|Figures?)\.?[~\s]*\d+\s*\([a-z]\)", " ", t)
+    t = re.sub(r"~|\\,|\;|\\ ", " ", t)
+    got = set(re.findall(r"\(([a-z])\)", t))
+    for a, b in re.findall(r"\(([a-z])\)?\s*(?:to|--|-|\u2013|\u2014)\s*\(?([a-z])\)", t):
+        got |= {chr(c) for c in range(ord(a), ord(b) + 1)}
+    for lst in re.findall(r"\(([a-z](?:\s*(?:,|and|&)\s*[a-z])+)\)", t):
+        got |= set(re.findall(r"[a-z]", re.sub(r"\band\b", " ", lst)))
+    return [c for c in "abcdefghijklmnopqrstuvwxyz"[:n] if c not in got]
+
+
+def paper_tex(paper):
+    """{path: text, comments stripped} of main.tex and every file it \\input or \\include, recursively.
+    A missing file raises FileNotFoundError naming it."""
+    d = ROOT / config.paper_dir(paper, _CFG)
+    out = {}
+
+    def visit(rel):
+        f = d / rel
+        if not f.is_file() and (d / (rel + ".tex")).is_file():
+            f = d / (rel + ".tex")
+        if not f.is_file():
+            raise FileNotFoundError(f"{paper}: {rel} (named by \\input or \\include) does not exist under {d.relative_to(ROOT)}")
+        out[rel] = re.sub(r"(?<!\\)%.*", "", f.read_text())
+        for name in re.findall(r"\\(?:input|include)\{([^}#]+)\}", out[rel]):
+            if name not in out:
+                visit(name)
+    visit("main.tex")
+    return out
+
+
+def _panel_cases():
+    """[(paper, figure, n, caption)] for the figures of several panels. A paper that cannot be read gives
+    one case (paper, "unreadable", -1, the error), which fails with it, so the other tests still load."""
+    from studykit.pdfpanels import pdf_panels
+    if not _CFG["checks"]["panel_labels"]:
+        return []
+    cases = []
+    for paper in PAPERS:
+        d = ROOT / config.paper_dir(paper, _CFG)
+        try:
+            floats = [f for t in paper_tex(paper).values() for f in figure_floats(t)]
+            found = []
+            for fl in floats:
+                n = len(fl["files"]) if len(fl["files"]) > 1 else fl["subfigures"] if fl["subfigures"] > 1 else None
+                if n is None and len(fl["files"]) == 1:
+                    name = fl["files"][0]
+                    for c in (d / name, d / (name + ".pdf"), d / "figures" / name, d / "figures" / (name + ".pdf")):
+                        if c.is_file() and c.suffix == ".pdf":
+                            n = pdf_panels(c)
+                            break
+                ids = [fl["label"], fl["label"].split(":", 1)[-1], *[Path(f).stem for f in fl["files"]]]
+                if n and n > 1 and not set(ids) & set(_CFG["checks"]["panel_labels_allow"]):
+                    found.append((paper, fl["label"] or (Path(fl["files"][0]).stem if fl["files"] else "figure"), n, fl["caption"]))
+            cases += found
+        except Exception as e:
+            cases.append((paper, "unreadable", -1, f"{type(e).__name__}: {e}"))
+    return cases
+
+
+_PANEL_CASES = _panel_cases()
+
+
+@pytest.mark.parametrize("paper,figure,n,caption", _PANEL_CASES, ids=[f"{c[0]}-{c[1]}" for c in _PANEL_CASES])
+def test_caption_names_every_panel(paper, figure, n, caption):
+    """A figure of n panels has a caption that refers to (a) to the n-th letter, singly or as a range.
+    Only a figure saved by this kit version carries its panel count; others are not checked."""
+    assert n > 0, f"{paper}: the manuscript cannot be read for the panel check: {caption}"
+    lost = letters_missing(caption, n)
+    assert not lost, (f"{paper}: the caption of {figure} (a figure of {n} panels) does not mention "
+                      f"{', '.join('(%s)' % c for c in lost)}: name each panel by its letter, or if the count is wrong "
+                      f"state it with save(fig, path, panels=N), or list {figure!r} in kit.toml [checks] panel_labels_allow, "
+                      f"or set [checks] panel_labels = false")
 
 
 # --- build and venue -------------------------------------------------------------------

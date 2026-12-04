@@ -5,8 +5,9 @@ import subprocess
 import pytest
 
 from studykit import fresh, reflow, rules, snapshot
-from studykit.figures import legends_clear, plt, save
-from studykit.testing import machine_paths
+from studykit.figures import label_panels, legends_clear, panel_letters, panels, panels_labelled, pdf_panels, plt, save
+from studykit import testing
+from studykit.testing import figure_floats, letters_missing, machine_paths
 
 
 def test_rules_ship_with_the_kit():
@@ -40,6 +41,171 @@ def test_a_legend_past_the_top_is_refused():
     fig.tight_layout()
     with pytest.raises(AssertionError, match="cropped"):
         lettering_inside(fig)
+
+
+# --- panel letters ---------------------------------------------------------------------------
+
+def test_panels_ignore_a_colourbar_a_twin_and_an_inset():
+    fig, (a, b) = plt.subplots(1, 2, figsize=(6, 2.4))
+    im = a.imshow([[0, 1], [1, 0]])
+    fig.colorbar(im, ax=a)
+    b.twinx()
+    b.inset_axes([0.6, 0.6, 0.3, 0.3])
+    assert panels(fig) == [a, b]
+
+
+def test_label_panels_letters_a_grid_in_reading_order_keeping_text_and_is_idempotent():
+    fig, axs = plt.subplots(2, 3, figsize=(6, 3))
+    axs[0, 1].set_title("middle", loc="left")
+    axs[1, 0].set_title("centre text")
+    label_panels(fig)
+    flat = [ax for row in axs for ax in row]
+    assert [ax.get_title(loc="left") for ax in flat] == ["(a)", "(b) middle", "(c)", "(d) centre text", "(e)", "(f)"]
+    assert axs[1, 0].get_title() == ""
+    label_panels(fig)
+    assert [ax.get_title(loc="left") for ax in flat][:2] == ["(a)", "(b) middle"] and panel_letters(fig) == list("abcdef")
+
+
+def test_save_wants_panels_lettered(tmp_path):
+    fig, axs = plt.subplots(1, 2, figsize=(5, 2))
+    with pytest.raises(AssertionError, match=r"2 panels.*missing \(a\), \(b\).*label_panels.*panels=N.*panel_labels = false"):
+        save(fig, tmp_path / "f.pdf")
+    save(fig, tmp_path / "one.pdf", panels=1)
+    assert pdf_panels(tmp_path / "one.pdf") is None
+    label_panels(fig)
+    save(fig, tmp_path / "two.pdf")
+    assert pdf_panels(tmp_path / "two.pdf") == 2
+
+
+def test_save_passes_single_panels_and_the_count_round_trips(tmp_path):
+    fig, ax = plt.subplots(figsize=(3, 2))
+    im = ax.imshow([[0, 1], [1, 0]])
+    fig.colorbar(im, ax=ax)
+    save(fig, tmp_path / "one.pdf")
+    assert pdf_panels(tmp_path / "one.pdf") is None and b"Keywords" not in (tmp_path / "one.pdf").read_bytes()
+    fig, axs = plt.subplots(1, 3, figsize=(6, 2))
+    for ax in axs:
+        ax.plot(range(500), [i % 7 for i in range(500)])
+    label_panels(fig)
+    save(fig, tmp_path / "three.pdf")
+    assert pdf_panels(tmp_path / "three.pdf") == 3
+
+
+def test_letters_drawn_with_fig_text_count(tmp_path):
+    fig, axs = plt.subplots(1, 2, figsize=(5, 2))
+    fig.text(0.02, 0.9, "(a)")
+    fig.text(0.52, 0.9, "(b) right")
+    save(fig, tmp_path / "f.pdf")
+    assert pdf_panels(tmp_path / "f.pdf") == 2
+
+
+def test_the_caption_parser_finds_every_letter_form():
+    assert letters_missing("(a) Bound. (b) Ratio. (c) Fit.", 3) == []
+    assert letters_missing("(a) Bound. (c) Fit.", 3) == ["b"]
+    for form in ("(a to c)", "(a--c)", "(a-c)", "(a)--(c)", "(a) to (c)", "(a\u2013c)", "(a, b and c)"):
+        assert letters_missing(f"Three views {form} of the bound.", 3) == [], form
+    assert letters_missing("Panels (a to c).", 4) == ["d"]
+
+
+def test_figure_floats_handle_nested_braces_and_comments():
+    tex = ("\\begin{figure}\n\\includegraphics[width=\\linewidth]{figures/a.pdf}\n"
+           "\\caption{(a) The $\\mathcal{N}$ bound {nested {deep}}. (b) The ratio.}\n\\label{fig:a}\n\\end{figure}\n"
+           "% \\begin{figure}\\includegraphics{x.pdf}\\caption{gone}\\end{figure}\n"
+           "\\begin{figure*}\\includegraphics{b}\\includegraphics{c}\\caption{Two.}\\end{figure*}")
+    first, second = figure_floats(tex)
+    assert len(figure_floats(tex)) == 2 and first["label"] == "fig:a" and first["files"] == ["figures/a.pdf"]
+    assert first["caption"].endswith("(b) The ratio.") and letters_missing(first["caption"], 2) == []
+    assert second["files"] == ["b", "c"] and letters_missing(second["caption"], 2) == ["a", "b"]
+
+
+def test_panels_counts_subfigures_and_an_image_grid_and_a_twin_by_grouping():
+    from mpl_toolkits.axes_grid1 import ImageGrid
+    fig = plt.figure(figsize=(6, 2))
+    for sf in fig.subfigures(1, 2):
+        sf.subplots()
+    assert len(panels(fig)) == 2
+    fig = plt.figure(figsize=(6, 4))
+    grid = ImageGrid(fig, 111, nrows_ncols=(2, 2))
+    assert len(panels(fig)) == 4 and panels(fig) == list(grid)
+    fig, ax = plt.subplots(1, 2)
+    t = ax[0].twinx()
+    t.set_position([0.2, 0.2, 0.2, 0.2])           # moved: still a twin
+    assert panels(fig) == list(ax)
+
+
+def test_stray_letters_are_ignored_and_a_wrong_count_has_a_working_fix(tmp_path):
+    fig, axs = plt.subplots(1, 2, figsize=(5, 2))
+    label_panels(fig)
+    axs[0].text(0.5, 0.5, "(i) diffusive regime")
+    axs[1].set_title("(s) time", loc="right")
+    fig.text(0.5, 0.5, "(c) extra")
+    save(fig, tmp_path / "a.pdf")
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5, 2))
+    holder = fig.add_axes([0.4, 0.4, 0.2, 0.1])
+    holder.axis("off")
+    label_panels([a1, a2])
+    with pytest.raises(AssertionError, match=r"missing \(c\).*label_panels\(\[ax1, ax2\]\).*panels=N"):
+        save(fig, tmp_path / "b.pdf")
+    save(fig, tmp_path / "c.pdf", panels=2)
+    assert pdf_panels(tmp_path / "c.pdf") == 2
+    big = plt.figure()
+    for i in range(27):
+        big.add_axes([0.01 * i, 0.1, 0.005, 0.1])
+    with pytest.raises(AssertionError, match="more than the 26 letters.*panels=N"):
+        panels_labelled(big)
+
+
+def test_label_panels_keeps_fonts_replaces_a_wrong_letter_and_keeps_a_centre_title():
+    fig, axs = plt.subplots(1, 3, figsize=(7, 2))
+    axs[0].set_title("bold one", loc="left", fontsize=10, fontweight="bold")
+    axs[1].set_title("(c) wrong")
+    axs[2].set_title("left", loc="left")
+    axs[2].set_title("centre")
+    label_panels(fig)
+    left = axs[0]._left_title
+    assert left.get_text() == "(a) bold one" and left.get_fontsize() == 10 and left.get_fontweight() == "bold"
+    assert axs[1].get_title(loc="left") == "(b) wrong" and axs[1].get_title() == ""
+    assert axs[2].get_title(loc="left") == "(c) left" and axs[2].get_title() == "centre"
+    label_panels(fig, fontsize=7)
+    assert axs[0]._left_title.get_fontsize() == 7 and axs[0].get_title(loc="left") == "(a) bold one"
+
+
+def test_the_caption_parser_ignores_math_and_other_figures_and_reads_tex_spacing():
+    assert letters_missing(r"Fig.~\ref{fig:x}(a) and Figure 3 (b) show $(a)$ and \(b\).", 2) == ["a", "b"]
+    assert letters_missing(r"(a)~to~(c) and (a,~b)", 3) == []
+    assert letters_missing(r"Panels (a\,--\,c).", 3) == []
+    assert letters_missing(r"(a) one. (b) two.", 3) == ["c"]
+
+
+def test_a_short_caption_and_a_subfigure_label():
+    tex = (r"\begin{figure}\includegraphics{a}\includegraphics{b}"
+           r"\caption[Short {x} [y]]{(a) one. (b) two with {nest}.}\label{fig:outer}\end{figure}"
+           r"\begin{figure}\begin{subfigure}\includegraphics{c}\label{sub:c}\end{subfigure}"
+           r"\begin{subfigure}\includegraphics{d}\label{sub:d}\end{subfigure}\caption{Both.}\label{fig:two}\end{figure}")
+    one, two = figure_floats(tex)
+    assert one["caption"] == "(a) one. (b) two with {nest}." and letters_missing(one["caption"], 2) == []
+    assert two["label"] == "fig:two" and two["subfigures"] == 2
+
+
+def test_the_manuscript_is_followed_through_its_inputs_and_an_unreadable_one_is_one_failing_case(tmp_path, monkeypatch):
+    d = tmp_path / "p"
+    (d / "sections").mkdir(parents=True)
+    (d / "main.tex").write_text("\\input{sections/a}\n% \\input{sections/commented}\n\\include{b}\n")
+    (d / "sections/a.tex").write_text("\\input{sections/deep}")
+    (d / "sections/deep.tex").write_text("x")
+    (d / "b.tex").write_text("y")
+    cfg = {"papers": {"p": {}}, "checks": {"panel_labels": True, "panel_labels_allow": []}}
+    monkeypatch.setattr(testing, "ROOT", tmp_path)
+    monkeypatch.setattr(testing, "_CFG", cfg)
+    monkeypatch.setattr(testing, "PAPERS", ["p"])
+    assert sorted(testing.paper_tex("p")) == ["b", "main.tex", "sections/a", "sections/deep"]
+    assert testing._panel_cases() == []
+    (d / "sections/deep.tex").unlink()
+    (case,) = testing._panel_cases()
+    assert case[:3] == ("p", "unreadable", -1) and "sections/deep" in case[3]
+    (d / "main.tex").unlink()
+    (case,) = testing._panel_cases()
+    assert case[1] == "unreadable" and "main.tex" in case[3]
 
 
 # --- reflow ----------------------------------------------------------------------------------

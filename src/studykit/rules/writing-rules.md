@@ -79,6 +79,17 @@ carrying the claim that the bound is non-monotonic.
 Fix: the bound plotted against the parameter in the body, with the table
 in an appendix.
 
+E7. A figure with several panels letters them (a), (b), (c) through
+`figures.label_panels`, and its caption refers to every panel by its
+letter.
+Test: the figure's panels carry their letters and the caption mentions
+each one, singly or as a range, "(a to c)". An image made outside the kit
+(a photo, a diagram) follows the same rule by hand, since no check can see
+inside it.
+Violation: a three-panel figure whose caption says "Left, middle and
+right".
+Fix: "(a) Bound against length. (b) ... (c) ..."
+
 ## Inference
 
 I1. A conclusion carries the strength of its evidence.
@@ -429,7 +440,8 @@ The kit's tests (`studykit.testing`, collected by each repository's
   inside its expansion;
 - S10 and units: a number is joined to its unit by a thin space;
 - figures: vector PDF in the papers' faces, drawn at the width it prints at,
-  no legend over the data, no lettering under the minimum size;
+  no legend over the data, no lettering under the minimum size; E7: panels
+  lettered and each named by its letter in the caption;
 - the build: no undefined reference, no line into the margin, the venue's
   page and abstract limits.
 

@@ -8,7 +8,8 @@ repositories and the thesis hold the same rules and checks:
   override a rule by id or add its own (L1, L2, ...);
 - **figures** (`studykit.figures`): vector PDF lettered in the papers' faces
   (Latin Modern Roman 8, Computer Modern math), and `save()`, which refuses a
-  figure whose legend covers its data or whose lettering is too small;
+  figure whose legend covers its data, whose lettering is too small or whose panels are not
+  lettered (see "Panel letters");
 - **sources** (`studykit.sources`): every `\fact` from a facts function, every
   `\claim` against the paperstore's annotations;
 - **Overleaf sync** (`studykit.overleaf`): the paper goes to Overleaf without
@@ -25,7 +26,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.5.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.6.0" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
@@ -57,6 +58,8 @@ study = "study"                    # module with ALWAYS and status() (rows with 
 command = "python -m pytest -q -m 'not slow and not release'"     # the default
 
 [checks]
+panel_labels = true                # false: no panel-letter check in save(), no caption test
+panel_labels_allow = []            # figure labels or file stems exempt from the caption test
 machine_paths_allow = []           # globs of tracked files allowed to name a machine path
 machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # the default
 ```
@@ -102,6 +105,28 @@ copy equals what the stamp recorded; it does not re-fetch the source to compare.
   from git and reliance on the home directory, not every dependency on the machine. The clone has no
   paper build environment, so the build and page-limit tests skip there and a build input missing
   from git is not caught. Set `[release]` only where `status()` returns the row keys above.
+
+## Panel letters (1.6)
+
+A figure of several panels letters them (a), (b), (c) and its caption names each one.
+
+- `figures.label_panels(fig)`: sets each panel's left title to `"(a) <text>"` in reading order, keeping the
+  panel's existing left (else centre) title as `<text>`; safe to call twice. `figures.panels(fig)` lists the
+  data panels (no colourbar, twin axis or inset); `figures.panel_letters(fig)` the letters a figure carries
+  (any title, or any text on the figure or an axes, that starts with `(x)`).
+- `save()` refuses a figure of more than one panel whose letters are not exactly a, b, c, ... , and records the
+  count in the PDF (`figures.pdf_panels(path)` reads it back; a single-panel PDF is unchanged).
+  Relax it: `save(fig, path, panels=N)` states the true count when `panels(fig)` miscounts (N=1 turns the
+  check off for that figure), or `[checks] panel_labels = false` in kit.toml for the repository.
+- `test_caption_names_every_panel`: for each figure of the manuscript with more than one panel (the number of
+  images, of `subfigure`s or `\subfloat`s, else the count recorded in the one PDF included; unknown means no
+  requirement), the caption mentions every letter, as `(a)` or a range: `(a to c)`, `(a--c)`, `(a-c)`,
+  `(a)--(c)`, `(a) to (c)`, or a list `(a, b and c)`. Relax it: `[checks] panel_labels_allow = ["fig:label"]`
+  (a figure's label or its file's name without the extension), or `panel_labels = false`.
+- The caption check only knows the panel count of a figure saved by this version of the kit (or of one with
+  several images or subfigures in the float). A PDF saved earlier, and an image made elsewhere, carries no
+  count and is not checked; regenerate the PDF to bring it under the check.
+- An image made outside the kit (a photo, a diagram) follows the rule by hand; no check sees inside it.
 
 The markers `slow` and `release` are registered by the kit's pytest plugin.
 

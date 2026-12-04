@@ -12,6 +12,8 @@
     names = ["GATE"]                      # named, not abbreviated: exempt from S1
     overfull_pt = 1.0
     min_text_pt = 6.5
+    panel_labels = true                   # figures of several panels letter them (a), (b), ... and captions name each
+    panel_labels_allow = []               # figure labels or file stems whose caption need not name every panel
     machine_paths_allow = []              # globs of tracked files allowed to hold a machine path
     machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # globs the scan skips
 
@@ -34,7 +36,8 @@ The root is the nearest directory at or above the working directory that holds k
 import tomllib
 from pathlib import Path
 
-DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "machine_paths_allow": [],
+DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "panel_labels_allow": [],
+            "machine_paths_allow": [],
             "machine_paths_exclude": ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]}
 
 
