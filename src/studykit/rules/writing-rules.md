@@ -150,6 +150,81 @@ tells the reader what to look at, and does not repeat in words what the
 figure already shows. Exact values that a reader looks up stay in a table,
 in an appendix beside the figure (with E6).
 
+## Figures
+
+A figure is paper quality when a reader can see its one comparison at
+print size, in greyscale, from the figure and its caption alone. F1-F8 hold for every kind of figure:
+a line graph, a bar chart, a distribution, an image map, a schematic, a
+photograph.
+
+F1. One figure, one point. Name the comparison the reader must make, then
+build the figure so that comparison is the easiest thing to see: the things
+compared sit next to each other, on one axis and one scale. A series, panel
+or annotation that does not serve the point is cut.
+Violation: two curves to be compared drawn in separate panels with
+different y ranges.
+Fix: both curves in one panel, or the panels given one shared axis.
+
+F2. The form follows the data.
+- A quantity along an ordered variable: a line, with a marker at each
+  point where the points are few.
+- Separate measurements: points with their uncertainty.
+- Amounts or counts of unordered categories: bars.
+- A spread of values: a histogram, a box or the points themselves, never a
+  bar of the mean alone.
+- A quantity over two coordinates: an image map with a colour bar.
+- A geometry, a method or a pipeline: a schematic, drawn to scale or
+  labelled "not to scale".
+No three-dimensional effects and no pie chart. A second y axis with its
+own scale is a last resort: two panels sharing the x axis read better.
+
+F3. Scales are honest and labelled. Every axis and colour bar names its
+quantity and unit. A bar on a linear axis starts at zero. A logarithmic axis looks
+logarithmic (decade ticks) or says so. Panels that the reader compares
+share their axis and its range. A map of space has equal aspect. An
+uncertainty is drawn where one exists, and the caption says what the bar
+is (a standard error, a standard deviation, a range).
+
+F4. The ink belongs to the data. Axes, ticks and lettering are black and
+thin; the data are the heaviest marks. No background grid, unless the
+reader must read values off the figure, and then a faint one. No title
+that repeats the caption, no shading, no decoration, no boxed legend.
+
+F5. Colour carries meaning, and never carries it alone.
+- An ordered quantity (a length, an index, a time) takes one ordered ramp
+  from light to dark, so the order shows without the legend
+  (`figures.ramp`).
+- Unordered categories take a few distinct, restrained colours, and differ
+  by marker or line style too (`figures.series`), so the figure reads
+  in greyscale and for a colour-blind reader.
+- A baseline or reference is black or grey.
+- An image map of a magnitude takes a perceptually uniform sequential
+  colour map; a signed quantity takes a diverging map centred on zero.
+  Never a rainbow map.
+- One thing keeps one colour, marker and name in every figure of the
+  paper.
+
+F6. Labels sit where the eye already is. A curve is labelled beside it
+where there is room; otherwise by a legend in the order of the curves,
+clear of the data. A panel carries at most four series (E6).
+Words are the ones the text uses, symbols are set as in the text, and no
+label is a variable name from the code.
+
+F7. The figure is drawn for the page. It is made at the width it prints
+at, in the paper's faces, with no lettering under the minimum size, and
+every figure of a paper shares one style (`studykit.figures` supplies it).
+Lines and lettering are vector; a photograph or an image map is embedded
+at 300 dpi or more at print size.
+
+F8. The caption identifies what is shown, as R13 and E7 set out: the
+quantity and its units, whether it was simulated or measured, and any
+mark or panel the text does not define. The finding stays in the text
+that cites the figure.
+
+Before a figure is called done it is rendered and looked at, at print
+size and once in greyscale: no overlap, nothing cropped, every series told
+apart.
+
 ## Inference
 
 I1. A conclusion carries the strength of its evidence.
@@ -501,7 +576,9 @@ The kit's tests (`studykit.testing`, collected by each repository's
 - S10 and units: a number is joined to its unit by a thin space;
 - figures: vector PDF in the papers' faces, drawn at the width it prints at,
   no legend over the data, no lettering under the minimum size; E7: panels
-  lettered and each named by its letter in the caption;
+  lettered and each named by its letter in the caption; of F3-F5, at save
+  time: axes and lettering dark, series told apart in greyscale, no rainbow
+  colour map, bars from zero, every axis labelled;
 - W5 (sections and paragraphs) and W6, for every paper: the plan file exists, states the claim, and has a
   job for every section and a numbered, non-empty point for every paragraph of
   the manuscript;
@@ -510,7 +587,8 @@ The kit's tests (`studykit.testing`, collected by each repository's
 
 The register, definition and paragraph rules are decided by reading one
 file, by the agent that writes the prose and by the reviewer, as are T1-T10
-and S2-S9. E8 is a matter of judgement, with no check. W1-W4, the
+and S2-S9. E8 is a matter of judgement, with no check, as are F1, F2, F6,
+F8 and the parts of F3-F5 that no check below names. W1-W4, the
 sentence-level part of W5 and W7 are decided by reading too. E3, the outward
 half of E2, and the part of I1 that depends on what else has been published
 can only be checked against the literature, which the repository does not

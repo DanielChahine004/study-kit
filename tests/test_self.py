@@ -20,6 +20,9 @@ def test_a_clean_figure_saves(tmp_path):
     ax.plot([0, 1], [0, 0.1], label="low")
     ax.set_ylim(0, 1)
     ax.legend(loc="upper right")
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (a.u.)")
+    fig.tight_layout()
     save(fig, tmp_path / "f.pdf")
     assert (tmp_path / "f.pdf").read_bytes().startswith(b"%PDF")
 
@@ -70,11 +73,11 @@ def test_label_panels_letters_a_grid_in_reading_order_keeping_text_and_is_idempo
 def test_save_wants_panels_lettered(tmp_path):
     fig, axs = plt.subplots(1, 2, figsize=(5, 2))
     with pytest.raises(AssertionError, match=r"2 panels.*missing \(a\), \(b\).*label_panels.*panels=N.*panel_labels = false"):
-        save(fig, tmp_path / "f.pdf")
-    save(fig, tmp_path / "one.pdf", panels=1)
+        save(fig, tmp_path / "f.pdf", look=False)
+    save(fig, tmp_path / "one.pdf", panels=1, look=False)
     assert pdf_panels(tmp_path / "one.pdf") is None
     label_panels(fig)
-    save(fig, tmp_path / "two.pdf")
+    save(fig, tmp_path / "two.pdf", look=False)
     assert pdf_panels(tmp_path / "two.pdf") == 2
 
 
@@ -82,13 +85,13 @@ def test_save_passes_single_panels_and_the_count_round_trips(tmp_path):
     fig, ax = plt.subplots(figsize=(3, 2))
     im = ax.imshow([[0, 1], [1, 0]])
     fig.colorbar(im, ax=ax)
-    save(fig, tmp_path / "one.pdf")
+    save(fig, tmp_path / "one.pdf", look=False)
     assert pdf_panels(tmp_path / "one.pdf") is None and b"Keywords" not in (tmp_path / "one.pdf").read_bytes()
     fig, axs = plt.subplots(1, 3, figsize=(6, 2))
     for ax in axs:
         ax.plot(range(500), [i % 7 for i in range(500)])
     label_panels(fig)
-    save(fig, tmp_path / "three.pdf")
+    save(fig, tmp_path / "three.pdf", look=False)
     assert pdf_panels(tmp_path / "three.pdf") == 3
 
 
@@ -96,7 +99,7 @@ def test_letters_drawn_with_fig_text_count(tmp_path):
     fig, axs = plt.subplots(1, 2, figsize=(5, 2))
     fig.text(0.02, 0.9, "(a)")
     fig.text(0.52, 0.9, "(b) right")
-    save(fig, tmp_path / "f.pdf")
+    save(fig, tmp_path / "f.pdf", look=False)
     assert pdf_panels(tmp_path / "f.pdf") == 2
 
 
@@ -140,14 +143,14 @@ def test_stray_letters_are_ignored_and_a_wrong_count_has_a_working_fix(tmp_path)
     axs[0].text(0.5, 0.5, "(i) diffusive regime")
     axs[1].set_title("(s) time", loc="right")
     fig.text(0.5, 0.5, "(c) extra")
-    save(fig, tmp_path / "a.pdf")
+    save(fig, tmp_path / "a.pdf", look=False)
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(5, 2))
     holder = fig.add_axes([0.4, 0.4, 0.2, 0.1])
     holder.axis("off")
     label_panels([a1, a2])
     with pytest.raises(AssertionError, match=r"missing \(c\).*label_panels\(\[ax1, ax2\]\).*panels=N"):
-        save(fig, tmp_path / "b.pdf")
-    save(fig, tmp_path / "c.pdf", panels=2)
+        save(fig, tmp_path / "b.pdf", look=False)
+    save(fig, tmp_path / "c.pdf", panels=2, look=False)
     assert pdf_panels(tmp_path / "c.pdf") == 2
     big = plt.figure()
     for i in range(27):
@@ -503,3 +506,267 @@ def test_a_block_of_setup_commands_is_not_a_paragraph():
            "\\begin{appendices}\\counterwithin*{figure}{section}\\renewcommand{\\thefigure}{A}\n\n"
            "\\textit{Objective.} A second paragraph.\n")
     assert purpose.paragraphs(tex) == {"Conclusion": 2}
+
+
+# --- figure look (writing rules F1-F8) -----------------------------------------------------------
+
+def _fig(**kw):
+    fig, ax = plt.subplots(figsize=(3, 2), **kw)
+    return fig, ax
+
+
+def _labelled(ax):
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (a.u.)")
+
+
+def test_ink_dark():
+    from studykit.figures import ink_dark
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1])
+    _labelled(ax)
+    ink_dark(fig)
+    ax.spines["left"].set_edgecolor("#bbbbbb")
+    with pytest.raises(AssertionError, match="spine left is #bbbbbb"):
+        ink_dark(fig)
+    ax.spines["left"].set_edgecolor("black")
+    ax.set_ylabel("y", color="#c0c0c0")
+    with pytest.raises(AssertionError, match="y label"):
+        ink_dark(fig)
+
+
+def test_series_distinct():
+    from studykit.figures import ramp, series_distinct
+    fig, ax = _fig()
+    for i, c in enumerate(ramp(6)):
+        ax.plot([0, 1], [i, i + 1], color=c, marker="o", linestyle="-", label=f"s{i}")
+    series_distinct(fig)                                   # an ordered ramp of one marker passes
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1], color="#1c5cab", marker="o", ls="-", label="a")
+    ax.plot([0, 1], [1, 2], color="#c8553d", marker="o", ls="-", label="b")        # luminances 0.33 and 0.42
+    with pytest.raises(AssertionError, match="colour alone"):
+        series_distinct(fig)
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1], color="#1c5cab", marker="o", label="a")
+    ax.plot([0, 1], [1, 2], color="#c8553d", marker="s", ls="solid", label="b")
+    series_distinct(fig)
+    fig, ax = _fig()                                       # "-" and "solid" are one style; unlabelled lines are ignored
+    ax.plot([0, 1], [0, 1], color="#1c5cab", marker="None", ls="-", label="a")
+    ax.plot([0, 1], [1, 2], color="#c8553d", marker="", ls="solid", label="b")
+    ax.plot([0, 1], [1, 2], color="#c8553d", marker="", ls="solid")
+    with pytest.raises(AssertionError, match="colour alone"):
+        series_distinct(fig)
+
+
+def test_ramp_is_monotonic_and_default_series_differ():
+    from studykit.figures import CATEGORIES, ramp, series, series_distinct
+    from matplotlib.colors import to_rgb
+    lum = [0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in map(to_rgb, ramp(6))]
+    assert all(a > b for a, b in zip(lum, lum[1:]))
+    assert len(CATEGORIES) >= 6
+    fig, ax = _fig()
+    for i in range(len(CATEGORIES)):
+        ax.plot([0, 1], [i, i + 1], **series(i), label=f"s{i}")
+    series_distinct(fig)
+
+
+def test_no_rainbow():
+    import numpy as np
+    from studykit.figures import no_rainbow
+    z = np.arange(4.).reshape(2, 2)
+    fig, ax = _fig()
+    ax.imshow(z)
+    ax.scatter([0, 1], [0, 1], c=[0, 1], cmap="Blues")
+    no_rainbow(fig)
+    for make in (lambda a: a.imshow(z, cmap="jet"), lambda a: a.pcolormesh(z, cmap="turbo_r"),
+                 lambda a: a.contourf(z, cmap="rainbow"), lambda a: a.scatter([0, 1], [0, 1], c=[0, 1], cmap="hsv")):
+        fig, ax = _fig()
+        make(ax)
+        with pytest.raises(AssertionError, match="rainbow"):
+            no_rainbow(fig)
+
+
+def test_bars_from_zero():
+    from studykit.figures import bars_from_zero
+    fig, ax = _fig()
+    ax.bar([0, 1], [5, 6])
+    bars_from_zero(fig)
+    ax.set_ylim(4, 7)
+    with pytest.raises(AssertionError, match="excludes zero"):
+        bars_from_zero(fig)
+    fig, ax = _fig()
+    ax.barh([0, 1], [5, 6])
+    ax.set_xlim(4, 7)
+    with pytest.raises(AssertionError, match="excludes zero"):
+        bars_from_zero(fig)
+    fig, ax = _fig()
+    ax.bar([0, 1], [-5, -6])
+    ax.set_ylim(-7, -4)
+    with pytest.raises(AssertionError, match="excludes zero"):
+        bars_from_zero(fig)
+    fig, ax = _fig()
+    ax.bar([0, 1], [5, 6])
+    ax.set_yscale("log")
+    ax.set_ylim(4, 7)
+    bars_from_zero(fig)
+
+
+def test_axes_labelled():
+    from studykit.figures import axes_labelled
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1])
+    with pytest.raises(AssertionError, match="x axis"):
+        axes_labelled(fig)
+    _labelled(ax)
+    axes_labelled(fig)
+    fig, axs = plt.subplots(1, 2, figsize=(4, 2), sharey=True)       # outer labelling passes
+    for a in axs:
+        a.plot([0, 1], [0, 1])
+        a.set_xlabel("x (mm)")
+    axs[0].set_ylabel("y (a.u.)")
+    axes_labelled(fig)
+    fig, axs = plt.subplots(1, 2, figsize=(4, 2), sharey=True)       # tick labels shown, label on the other panel
+    for a in axs:
+        a.plot([0, 1], [0, 1])
+        a.set_xlabel("x (mm)")
+    axs[0].set_ylabel("y (a.u.)")
+    axs[1].tick_params(labelleft=True)
+    axes_labelled(fig)
+    fig, ax = _fig()
+    im = ax.imshow([[0, 1], [1, 0]])
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel("y (mm)")
+    fig.colorbar(im, ax=ax)
+    with pytest.raises(AssertionError, match="colour bar"):
+        axes_labelled(fig)
+
+
+def test_a_schematic_a_3d_axes_an_inset_and_an_empty_figure_pass_the_look():
+    from studykit import figures as F
+    fig, ax = _fig()
+    ax.axis("off")
+    ax.plot([0, 1], [0, 1], color="#cccccc", label="a")
+    ax.plot([0, 1], [1, 2], color="#cccccc", label="b")
+    ax.bar([0, 1], [5, 6])
+    ax.set_ylim(4, 7)
+    fig3 = plt.figure(figsize=(3, 2))
+    fig3.add_subplot(projection="3d").plot([0, 1], [0, 1], [0, 1])
+    fig4, ax4 = _fig()
+    ax4.plot([0, 1], [0, 1])
+    _labelled(ax4)
+    ins = ax4.inset_axes([0.6, 0.1, 0.3, 0.3])
+    ins.plot([0, 1], [0, 1])
+    tw = ax4.twinx()
+    tw.plot([0, 1], [0, 2])
+    tw.set_ylabel("z")
+    for f in (fig, fig3, fig4, plt.figure()):
+        for check in (F.ink_dark, F.series_distinct, F.no_rainbow, F.bars_from_zero, F.axes_labelled):
+            check(f)
+
+
+def test_save_runs_the_look_checks_unless_look_is_false(tmp_path):
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1])                                 # no axis labels
+    with pytest.raises(AssertionError, match="no label"):
+        save(fig, tmp_path / "a.pdf")
+    save(fig, tmp_path / "b.pdf", look=False)
+    assert (tmp_path / "b.pdf").exists()
+
+
+def _lum(c):
+    from matplotlib.colors import to_rgb
+    r, g, b = to_rgb(c)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def test_ramp_monotonic_for_every_length_and_ramp_one_is_dark():
+    from studykit.figures import ramp, series_distinct
+    for n in range(1, 13):
+        lum = [_lum(c) for c in ramp(n)]
+        assert len(lum) == n and all(a > b for a, b in zip(lum, lum[1:]))
+    assert _lum(ramp(1)[0]) < 0.3 and _lum(ramp(12)[0]) < 0.75
+    fig, ax = _fig()
+    for i, c in enumerate(ramp(12)):
+        ax.plot([0, 1], [i, i + 1], color=c, marker="o", ls="-", label=f"s{i}")
+    series_distinct(fig)
+
+
+def test_default_plot_is_plain_and_series_gives_the_triple():
+    from studykit.figures import CATEGORIES, series
+    fig, ax = _fig()
+    (ln,) = ax.plot([0, 1], [0, 1], color="k")
+    assert ln.get_marker() in ("None", None, "") and ln.get_linestyle() == "-"
+    (ln2,) = ax.plot([0, 1], [0, 1])
+    assert ln2.get_marker() in ("None", None, "")
+    assert series(7) == series(1) and series(1)["marker"] == CATEGORIES[1][1]
+    dashes = {str(c[2]) for c in CATEGORIES}
+    assert len(dashes) == len(CATEGORIES)
+
+
+def test_dash_tuples_and_errorbars_and_identical_series():
+    from studykit.figures import series_distinct
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1], color="#1c5cab", marker="", ls=(0, (1, 1)), label="a")
+    ax.plot([0, 1], [1, 2], color="#1c5cab", marker="", ls=(0, (5, 1)), label="b")
+    series_distinct(fig)
+    fig, ax = _fig()
+    ax.errorbar([0, 1], [0, 1], yerr=0.1, color="#1c5cab", marker="o", ls="-", label="a")
+    ax.errorbar([0, 1], [1, 2], yerr=0.1, color="#c8553d", marker="o", ls="-", label="b")
+    with pytest.raises(AssertionError, match="colour alone"):
+        series_distinct(fig)
+    fig, ax = _fig()
+    ax.scatter([0, 1], [0, 1], color="#1c5cab", marker="o", label="a")
+    ax.scatter([0, 1], [1, 2], color="#c8553d", marker="o", label="b")
+    with pytest.raises(AssertionError, match="colour alone"):
+        series_distinct(fig)
+    fig, ax = _fig()
+    ax.scatter([0, 1], [0, 1], color="#1c5cab", marker="o", label="a")
+    ax.scatter([0, 1], [1, 2], color="#c8553d", marker="s", label="b")
+    series_distinct(fig)
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1], color="#1c5cab", marker="o", ls="-", label="a")
+    ax.plot([0, 1], [1, 2], color="#1c5cab", marker="o", ls="-", label="b")
+    with pytest.raises(AssertionError, match="identical"):
+        series_distinct(fig)
+
+
+def test_colourbars_twins_category_axes_and_grey_ink():
+    from studykit.figures import axes_labelled, ink_dark
+    fig, ax = _fig()
+    im = ax.imshow([[0, 1], [1, 0]])
+    _labelled(ax)
+    cb = fig.colorbar(im, ax=ax)
+    cb.set_label("intensity (a.u.)")
+    axes_labelled(fig)
+    fig, ax = _fig()
+    ax.bar(["LYSO", "BGO"], [1, 2])
+    ax.set_ylabel("light (a.u.)")
+    axes_labelled(fig)
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1])
+    _labelled(ax)
+    ax.twinx().plot([0, 1], [0, 5])
+    with pytest.raises(AssertionError, match="y axis"):
+        axes_labelled(fig)
+    fig, axs = plt.subplots(1, 2, figsize=(4, 2))
+    for a in axs:
+        a.plot([0, 1], [0, 1])
+    fig.supxlabel("x (mm)")
+    fig.supylabel("y (a.u.)")
+    axes_labelled(fig)
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1])
+    _labelled(ax)
+    ax.tick_params(labelcolor="#999999")
+    with pytest.raises(AssertionError, match="tick label"):
+        ink_dark(fig)
+
+
+def test_the_repository_switch_turns_the_look_checks_off(tmp_path, monkeypatch):
+    from studykit import config
+    real = config.load
+    monkeypatch.setattr(config, "load", lambda *a, **k: {**real(*a, **k), "checks": {**real(*a, **k)["checks"], "figure_look": False}})
+    fig, ax = _fig()
+    ax.plot([0, 1], [0, 1])
+    save(fig, tmp_path / "x.pdf")
+    assert (tmp_path / "x.pdf").exists()

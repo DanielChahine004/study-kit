@@ -9,7 +9,8 @@ repositories and the thesis hold the same rules and checks:
 - **figures** (`studykit.figures`): vector PDF lettered in the papers' faces
   (Latin Modern Roman 8, Computer Modern math), and `save()`, which refuses a
   figure whose legend covers its data, whose lettering is too small or whose panels are not
-  lettered (see "Panel letters");
+  lettered (see "Panel letters"), and applies the shared journal style (rules F1-F8 of the writing
+  rules; see "Figure look");
 - **sources** (`studykit.sources`): every `\fact` from a facts function, every
   `\claim` against the paperstore's annotations;
 - **Overleaf sync** (`studykit.overleaf`): the paper goes to Overleaf without
@@ -26,7 +27,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.8.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.9.0" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
@@ -59,6 +60,7 @@ study = "study"                    # module with ALWAYS and status() (rows with 
 command = "python -m pytest -q -m 'not slow and not release'"     # the default
 
 [checks]
+figure_look = true                 # false: no journal-look checks in save() (see "Figure look")
 panel_labels = true                # false: no panel-letter check in save(), no caption test
 panel_labels_allow = []            # figure labels or file stems exempt from the caption test
 machine_paths_allow = []           # globs of tracked files allowed to name a machine path
@@ -106,6 +108,20 @@ copy equals what the stamp recorded; it does not re-fetch the source to compare.
   from git and reliance on the home directory, not every dependency on the machine. The clone has no
   paper build environment, so the build and page-limit tests skip there and a build input missing
   from git is not caught. Set `[release]` only where `status()` returns the row keys above.
+
+## Figure look
+
+`studykit.figures` sets one journal style when it is imported (not in `save`): black thin axes, ticks in on all
+four sides, no grid, no legend frame, viridis, and a colour-only default cycle. `figures.series(i)` returns
+`dict(color, marker, linestyle)` from `figures.CATEGORIES` for unordered series (`ax.plot(x, y, **series(1),
+label=...)`); `figures.ramp(n)` gives n light-to-dark hex colours (equal luminance steps, `ramp(1)` the darkest)
+for an ordered quantity. `save()` runs five checks (writing rules F1-F8): `ink_dark` (spines, tick labels, labels
+and titles dark), `series_distinct` (labelled lines, errorbar series and scatter differ by marker, dash
+pattern or luminance; one-hue ramps need only 0.04 luminance), `no_rainbow` (no jet, turbo, ... map),
+`bars_from_zero` (a linear value axis includes zero) and `axes_labelled` (every axis with numeric tick labels,
+and every colour bar, has a label; `supxlabel` and `supylabel` count). The checks skip 3D axes, axes turned
+off, inset axes, axes of category names and polar axes. Switch off: `save(fig, path, look=False)` for one
+figure, or `[checks] figure_look = false` in kit.toml for the repository.
 
 ## Panel letters (1.6)
 

@@ -14,6 +14,7 @@
     overfull_pt = 1.0
     min_text_pt = 6.5
     panel_labels = true                   # figures of several panels letter them (a), (b), ... and captions name each
+    figure_look = true                    # save() checks dark ink, distinct series, no rainbow map, bars from zero, labelled axes
     purpose_plan = true                   # every paper has a purpose plan (W5, W6); [papers.X] purpose = false exempts one
     panel_labels_allow = []               # figure labels or file stems whose caption need not name every panel
     machine_paths_allow = []              # globs of tracked files allowed to hold a machine path
@@ -38,7 +39,7 @@ The root is the nearest directory at or above the working directory that holds k
 import tomllib
 from pathlib import Path
 
-DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "purpose_plan": True, "panel_labels_allow": [],
+DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "figure_look": True, "purpose_plan": True, "panel_labels_allow": [],
             "machine_paths_allow": [],
             "machine_paths_exclude": ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]}
 
