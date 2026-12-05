@@ -27,7 +27,7 @@ repositories and the thesis hold the same rules and checks:
 ```toml
 # pixi.toml
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.9.0" }
+study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.9.1" }
 
 [tasks]
 kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
