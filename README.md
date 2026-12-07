@@ -208,3 +208,13 @@ Run the kit's own tests first: from a repository with an environment with pytest
 `cd <a repository that uses the kit> && KIT=<path to this checkout> && PYTHONPATH=$KIT/src STUDYKIT_NO_UPDATE=1 pixi run python -m pytest -q $KIT/tests --rootdir $KIT -c /dev/null`
 Then edit, bump `version` in `pyproject.toml` and `src/studykit/__init__.py`, commit,
 tag `vX.Y.Z`, push the tag.
+
+## Paper claim check (multi-agent workflow)
+
+`workflows/paper-claim-check.js` checks a batch of at most four claims of one paper with two agents per claim:
+one traces every number in the claim to the stored run or file the number comes from, then a fresh agent, without
+the first verdict, tries to break the claim (seed noise, a simpler explanation, text against figure, hidden
+conditions). It is read-only and starts no simulations. Run it only when the author asks, with
+`args = {repo, paper, data, claims: [{id, text, where}]}`; the lead checks the returned evidence before any paper
+text changes. The kit's tests check that printed numbers match their sources; this workflow checks whether the
+wording is supported.
