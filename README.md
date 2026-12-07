@@ -6,6 +6,11 @@ repositories and the thesis hold the same rules and checks:
 - **writing rules** (`studykit/rules/writing-rules.md`), the core rubric every
   writeup follows; each repository adds an annex, `writing-terms.md`, that can
   override a rule by id or add its own (L1, L2, ...);
+- **agent rules** (`studykit/rules/agent-rules.md`), the rules an agent must not break in a repository
+  made from study-template. With `agent = "CLAUDE.md"` under `[rules]` in `kit.toml`, `python -m studykit rules`
+  writes them between two marker lines in that file and changes nothing outside the markers (the
+  repository's Objective and own rules); a test fails when the marked part is out of date or was edited
+  by hand, and the command overwrites a hand-edited part with a notice listing the lines dropped;
 - **figures** (`studykit.figures`): vector PDF lettered in the papers' faces
   (Latin Modern Roman 8, Computer Modern math), and `save()`, which refuses a
   figure whose legend covers its data, whose lettering is too small or whose panels are not
@@ -194,7 +199,7 @@ from studykit.testing import *  # noqa: F401,F403
 
 The version is pinned, and `pixi run test` moves it: `studykit sync` runs first,
 and when a newer release is out (it asks GitHub on every run, under a second) it bumps the pin,
-installs, refreshes the rules copy and says to commit `pixi.toml`, `pixi.lock`
+installs, refreshes the rules copy (and the marked agent rules) and says to commit `pixi.toml`, `pixi.lock`
 and the copy, so the tests then run against the new kit. It never fails a run
 (offline it gives up after 3 s), and does nothing in CI (`CI` set), or with `STUDYKIT_NO_UPDATE=1`.
 Leave it out of a release or submission check, which should test the pinned

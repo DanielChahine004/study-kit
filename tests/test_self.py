@@ -770,3 +770,72 @@ def test_the_repository_switch_turns_the_look_checks_off(tmp_path, monkeypatch):
     ax.plot([0, 1], [0, 1])
     save(fig, tmp_path / "x.pdf")
     assert (tmp_path / "x.pdf").exists()
+
+
+# --- the shared agent rules in CLAUDE.md ------------------------------------------------------
+
+OWN = "# CLAUDE.md\n\n## Objective\nObjective: this study's own.\n"
+
+
+def test_agent_rules_ship_and_hold_no_objective():
+    assert "## Never typed" in rules.agent() and "## Objective" not in rules.agent()
+
+
+def test_a_fresh_repo_gets_the_marked_part():
+    text, notice = rules.place("", "1.2.3")
+    assert text.startswith("<!-- study-kit:begin v1.2.3 sha256:") and text.rstrip().endswith(rules.END)
+    assert "created" in notice and rules.state(text, "1.2.3") == "current"
+    assert rules.place(text, "1.2.3") == (text, None)
+
+
+def test_a_file_without_markers_keeps_its_text_and_gets_the_part_appended():
+    text, notice = rules.place(OWN, "1.2.3")
+    assert text.startswith(OWN) and rules.state(text, "1.2.3") == "current" and "appended" in notice
+
+
+def test_text_outside_the_markers_is_never_changed():
+    after = "\n## This study's own rules\n- one of its own.\n"
+    old = OWN + "\n" + rules.part("1.0.0") + "\n" + after
+    assert rules.state(old, "1.2.3") == "outdated"
+    text, notice = rules.place(old, "1.2.3")
+    assert notice is None and rules.state(text, "1.2.3") == "current"
+    assert text.startswith(OWN) and text.endswith(after) and "v1.0.0" not in text
+    assert text.replace(rules.part("1.2.3"), "") == old.replace(rules.part("1.0.0"), "")
+
+
+def test_a_hand_edited_part_is_reported_and_overwritten_with_a_notice():
+    edited = (OWN + "\n" + rules.part("1.2.3")).replace(rules.END, "- a rule typed by hand.\n" + rules.END)
+    assert rules.state(edited, "1.2.3") == "edited"
+    text, notice = rules.place(edited, "1.2.3")
+    assert "edited by hand" in notice and "- a rule typed by hand." in notice
+    assert "typed by hand" not in text and rules.state(text, "1.2.3") == "current" and text.startswith(OWN)
+
+
+def test_the_repository_check_flags_an_outdated_and_an_edited_part(tmp_path, monkeypatch):
+    from studykit import __version__, testing
+    monkeypatch.setattr(testing, "ROOT", tmp_path)
+    monkeypatch.setattr(testing, "_CFG", {"rules": {"agent": "CLAUDE.md"}})
+    f = tmp_path / "CLAUDE.md"
+    for text, word in ((OWN, "no study-kit markers"), (OWN + rules.part("0.0.1"), "kit-update"),
+                       (OWN + rules.part(__version__).replace(rules.END, "x\n" + rules.END), "edited by hand")):
+        f.write_text(text)
+        with pytest.raises(AssertionError, match=word):
+            testing.test_agent_rules_part_is_the_kits()
+    f.write_text(OWN + rules.part(__version__))
+    testing.test_agent_rules_part_is_the_kits()
+    monkeypatch.setattr(testing, "_CFG", {"rules": {}})
+    with pytest.raises(pytest.skip.Exception):
+        testing.test_agent_rules_part_is_the_kits()
+
+
+def test_the_rules_command_writes_only_the_marked_part(tmp_path, monkeypatch, capsys):
+    from studykit import __main__ as cli, __version__
+    (tmp_path / "kit.toml").write_text('[rules]\ncopy = "report/writing-rules.md"\nagent = "CLAUDE.md"\n')
+    (tmp_path / "CLAUDE.md").write_text(OWN)
+    monkeypatch.chdir(tmp_path)
+    cli.copy_rules()
+    text = (tmp_path / "CLAUDE.md").read_text()
+    assert text.startswith(OWN) and rules.state(text, __version__) == "current"
+    assert "NOTICE CLAUDE.md" in capsys.readouterr().out
+    cli.copy_rules()
+    assert (tmp_path / "CLAUDE.md").read_text() == text and "NOTICE" not in capsys.readouterr().out

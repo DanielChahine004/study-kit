@@ -32,7 +32,9 @@
     folders = ["code/slab_g4", "code/gate"]   # each must match its .snapshot.json; default: none
 
     [rules]
-    copy = "report/writing-rules.md"      # where `python -m studykit update` puts the core rules
+    copy = "report/writing-rules.md"      # where `python -m studykit rules` puts the core rules
+    agent = "CLAUDE.md"                   # optional: the file whose marked part holds the kit's shared agent
+                                          # rules (studykit.rules); unset, no file is touched or checked
 
 The root is the nearest directory at or above the working directory that holds kit.toml.
 """

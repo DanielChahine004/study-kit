@@ -13,7 +13,8 @@ editing the kit.
 - build:    no undefined or doubled reference, no line into the margin; venue limits
 - prose:    abbreviations spelled out at first use (S1), units joined by a thin space
 - structure: floats before the references, every figure and table referred to, every appendix reached
-- rules:    the repository's copy of the core writing rules is the kit's
+- rules:    the repository's copy of the core writing rules is the kit's, and so is the marked part of
+            [rules] agent (CLAUDE.md) when kit.toml sets it
 - references: the generated bibliography is current, cites what the paper cites, and every
             entry is its DOI's record (where report/references.txt exists)
 - purpose:  every paper (relax: `[papers.X] purpose = false`, `[checks] purpose_plan = false`): the plan has a claim, a job for every
@@ -41,7 +42,7 @@ from pathlib import Path
 
 import pytest
 
-from studykit import config, fresh, purpose, rules, snapshot
+from studykit import __version__, config, fresh, purpose, rules, snapshot
 
 _CFG = config.load()
 ROOT = _CFG["root"]
@@ -393,6 +394,20 @@ def test_writing_rules_copy_is_the_kits():
     copy = ROOT / _CFG["rules"]["copy"]
     assert copy.exists() and copy.read_text() == rules.core(), \
         f"{copy.relative_to(ROOT)} is not the kit's core rules: run `pixi run kit-update`"
+
+
+def test_agent_rules_part_is_the_kits():
+    """The marked part of [rules] agent (CLAUDE.md) is the installed kit's shared agent rules, unedited."""
+    name = _CFG["rules"].get("agent")
+    if not name:
+        pytest.skip("kit.toml sets no [rules] agent")
+    f = ROOT / name
+    s = rules.state(f.read_text() if f.exists() else "", __version__)
+    assert s == "current", {
+        "absent": f"{name} has no study-kit markers: run `python -m studykit rules`",
+        "outdated": f"{name}: the shared rules are not this kit's: run `pixi run kit-update`",
+        "edited": f"{name}: the shared rules were edited by hand; move the edit outside the markers or into "
+                  f"study-kit, then run `python -m studykit rules`"}[s]
 
 
 # --- references: report/references.txt -> references.bib (studykit.references) ------------

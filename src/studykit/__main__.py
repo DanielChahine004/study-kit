@@ -1,5 +1,6 @@
 """python -m studykit status     this repository's kit version against the newest release
-python -m studykit rules      copy the installed kit's core rules to kit.toml's [rules] copy
+python -m studykit rules      copy the installed kit's core rules to kit.toml's [rules] copy, and its shared
+                              agent rules into the marked part of [rules] agent (if set)
 python -m studykit bump       pin pixi.toml to the newest release (then pixi install; `pixi run
                               kit-update` does all three)
 python -m studykit reflow [paths]   one line per prose paragraph, as Overleaf writes them (default: every
@@ -59,6 +60,15 @@ def copy_rules():
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(rules.core())
     print(f"wrote {dest.relative_to(cfg['root'])} from study-kit v{__version__}")
+    if cfg["rules"].get("agent"):
+        f = cfg["root"] / cfg["rules"]["agent"]
+        old = f.read_text() if f.exists() else ""
+        text, notice = rules.place(old, __version__)
+        if text != old:
+            f.write_text(text)
+            print(f"wrote the shared rules in {cfg['rules']['agent']} from study-kit v{__version__}")
+        if notice:
+            print(f"NOTICE {cfg['rules']['agent']}: {notice}")
 
 
 def newer(tag):
