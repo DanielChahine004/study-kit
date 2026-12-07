@@ -78,7 +78,10 @@ def sh(cwd, *args):
 
 
 @pytest.fixture
-def study(tmp_path):
+def study(tmp_path, monkeypatch):
+    # the module reads its papers from the kit.toml of the folder the tests were started in; the
+    # temporary study below has one paper, "paper", wherever the suite runs
+    monkeypatch.setattr(O, "PAPERS", ["paper"])
     ol = tmp_path / "overleaf.git"
     sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(ol))
     seed = tmp_path / "seed"
