@@ -29,6 +29,33 @@ def agent():
     return AGENT.read_text().strip() + "\n"
 
 
+_HEAD = re.compile(r"^## (.+)$", re.M)
+RULE = re.compile(r"^([A-Z]\d+)\. ", re.M)
+
+
+def sections(text=None):
+    """{heading: the section's text, heading line included} for every `## ` section of the core rules."""
+    text = core() if text is None else text
+    heads = list(_HEAD.finditer(text))
+    return {h.group(1).strip(): text[h.start():(heads[i + 1].start() if i + 1 < len(heads) else len(text))]
+            for i, h in enumerate(heads)}
+
+
+def groups():
+    """{group heading: its rule ids, in file order}; a group is a `## ` section that holds rules."""
+    return {name: ids for name, body in sections().items() if (ids := RULE.findall(body))}
+
+
+def group(name):
+    """The text of one group, by its heading, case-insensitive, or a unique prefix of it."""
+    names, key = list(groups()), name.strip().lower()
+    hit = [n for n in names if n.lower() == key] or [n for n in names if n.lower().startswith(key)]
+    if len(hit) != 1:
+        raise ValueError(f"{'no' if not hit else 'more than one'} rules group matches {name!r}; "
+                         f"the groups are: {', '.join(names)}")
+    return sections()[hit[0]].rstrip("\n") + "\n"
+
+
 def _digest(body):
     return hashlib.sha256(body.encode()).hexdigest()[:12]
 

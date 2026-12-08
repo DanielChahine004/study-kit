@@ -1,6 +1,8 @@
 """python -m studykit status     this repository's kit version against the newest release
 python -m studykit rules      copy the installed kit's core rules to kit.toml's [rules] copy, and its shared
                               agent rules into the marked part of [rules] agent (if set)
+python -m studykit rules --groups      the writing-rule groups (one kind of check each) and their ids
+python -m studykit rules --group NAME  print one group (name or unique prefix) for a reviewer
 python -m studykit bump       pin pixi.toml to the newest release (then pixi install; `pixi run
                               kit-update` does all three)
 python -m studykit reflow [paths]   one line per prose paragraph, as Overleaf writes them (default: every
@@ -71,6 +73,24 @@ def copy_rules():
             print(f"NOTICE {cfg['rules']['agent']}: {notice}")
 
 
+def rules_cmd(args):
+    """`rules`: copy the rules; `rules --groups`: the groups and their ids; `rules --group NAME`: one group,
+    then the reviewer's output format."""
+    if not args:
+        return copy_rules()
+    if args == ["--groups"]:
+        for name, ids in rules.groups().items():
+            print(f"{name}: {', '.join(ids)}")
+        return
+    if len(args) == 2 and args[0] == "--group":
+        try:
+            print(rules.group(args[1]) + "\n" + rules.sections()["Reviewer output"].rstrip("\n"))
+        except ValueError as e:
+            sys.exit(str(e))
+        return
+    sys.exit("usage: python -m studykit rules [--groups | --group NAME]")
+
+
 def newer(tag):
     return bool(tag) and tuple(map(int, tag[1:].split("."))) > tuple(map(int, __version__.split(".")))
 
@@ -117,6 +137,6 @@ def snapshot_cmd(args):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
-    {"status": lambda: print(status_line()), "rules": copy_rules, "bump": bump, "sync": sync,
+    {"status": lambda: print(status_line()), "rules": lambda: rules_cmd(sys.argv[2:]), "bump": bump, "sync": sync,
      "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
      "purpose": lambda: purpose.main(sys.argv[2:])}[cmd]()

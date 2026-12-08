@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -839,3 +840,75 @@ def test_the_rules_command_writes_only_the_marked_part(tmp_path, monkeypatch, ca
     assert "NOTICE CLAUDE.md" in capsys.readouterr().out
     cli.copy_rules()
     assert (tmp_path / "CLAUDE.md").read_text() == text and "NOTICE" not in capsys.readouterr().out
+
+
+# --- writing rules grouped by kind of check ---------------------------------------------------
+
+KIT = Path(rules.__file__).resolve().parents[2]
+# Rules a kit test enforces in full, shortened to their statement and a pointer to the test: id -> test.
+SHORTENED = {}
+
+
+def rule_blocks(text):
+    """{id: the block from `ID.` to the next rule or heading}."""
+    stop = re.compile(r"^(?:[A-Z]\d+\. |## )", re.M)
+    out = {}
+    for m in rules.RULE.finditer(text):
+        n = stop.search(text, m.end())
+        out[m.group(1)] = text[m.start():n.start() if n else len(text)].rstrip("\n")
+    return out
+
+
+def released_rules(tag="v1.10.0"):
+    r = subprocess.run(["git", "-C", str(KIT), "show", f"{tag}:src/studykit/rules/writing-rules.md"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip(f"no git history with {tag} beside the kit")
+    return r.stdout
+
+
+def test_every_rule_sits_in_one_group_and_none_is_lost_or_renumbered():
+    ids = [i for g in rules.groups().values() for i in g]
+    assert len(ids) == len(set(ids)), "a rule id appears twice"
+    assert set(ids) == set(rules.RULE.findall(rules.core())), "a rule sits outside every group"
+    assert set(ids) == set(rule_blocks(released_rules())), "the rule ids differ from v1.10.0"
+
+
+def test_every_unshortened_rule_reads_as_released():
+    old, new = rule_blocks(released_rules()), rule_blocks(rules.core())
+    changed = [i for i in old if i not in SHORTENED and old[i] != new.get(i)]
+    assert not changed, f"rule text changed since v1.10.0: {changed}"
+
+
+def test_the_workflow_names_only_groups_of_the_rules():
+    js = (KIT / "workflows" / "paper-claim-check.js").read_text()
+    m = re.search(r"const GROUPS = \{(.*?)\}", js, re.S)
+    assert m, "no GROUPS literal in the workflow"
+    names = set(re.findall(r":\s*'([^']+)'", m.group(1)))
+    assert names and names <= set(rules.groups()), f"not a rules group: {names - set(rules.groups())}"
+
+
+def test_rules_group_prints_one_group_and_refuses_an_unknown_name(capsys):
+    from studykit import __main__ as cli
+    cli.rules_cmd(["--group", "figures"])
+    out = capsys.readouterr().out
+    assert out.startswith("## Figures and captions") and "F1." in out and "R1." not in out and "## Reviewer output" in out
+    assert rules.group("FIGURES AND CAPTIONS") == rules.group("fig")
+    with pytest.raises(SystemExit, match="the groups are: Purpose plan"):
+        cli.rules_cmd(["--group", "no such group"])
+    with pytest.raises(SystemExit, match="more than one"):
+        cli.rules_cmd(["--group", "p"])
+    cli.rules_cmd(["--groups"])
+    assert "Evidence and numbers: E1, " in capsys.readouterr().out
+
+
+def test_the_workflow_parses(tmp_path):
+    import shutil
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    js = (KIT / "workflows" / "paper-claim-check.js").read_text().replace("export const meta", "const meta", 1)
+    f = tmp_path / "wrapped.js"
+    f.write_text("(async () => {\n" + js + "\n})\n")
+    r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

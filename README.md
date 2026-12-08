@@ -5,7 +5,9 @@ repositories and the thesis hold the same rules and checks:
 
 - **writing rules** (`studykit/rules/writing-rules.md`), the core rubric every
   writeup follows; each repository adds an annex, `writing-terms.md`, that can
-  override a rule by id or add its own (L1, L2, ...);
+  override a rule by id or add its own (L1, L2, ...); the rules are grouped by kind of check (purpose,
+  evidence, figures, inference, register, definitions, paragraphs, machine tics), and a reviewer is handed
+  one group: `python -m studykit rules --groups` lists the groups and their ids, `rules --group NAME` prints one;
 - **agent rules** (`studykit/rules/agent-rules.md`), the rules an agent must not break in a repository
   made from study-template. With `agent = "CLAUDE.md"` under `[rules]` in `kit.toml`, `python -m studykit rules`
   writes them between two marker lines in that file and changes nothing outside the markers (the
@@ -216,10 +218,13 @@ tag `vX.Y.Z`, push the tag.
 
 ## Paper claim check (multi-agent workflow)
 
-`workflows/paper-claim-check.js` checks a batch of at most four claims of one paper with two agents per claim:
-one traces every number in the claim to the stored run or file the number comes from, then a fresh agent, without
-the first verdict, tries to break the claim (seed noise, a simpler explanation, text against figure, hidden
-conditions). It is read-only and starts no simulations. Run it only when the author asks, with
+`workflows/paper-claim-check.js` checks at most two claims of one paper with one agent per kind of check and
+claim, each holding only its rules group (`GROUPS` in the script): `source` traces every printed number to its stored
+file and says whether it is a computed macro or hand-typed; `support` asks whether the stated difference, optimum or
+trend exceeds run-to-run noise and seeks a simpler explanation; `qualifier` asks whether the sentence states every
+condition the claim needs; `figure` checks the cited figure or table and its caption against the sentence. One
+verifier then opens the evidence of every finding, seeing only the finding, and marks it confirmed, rejected or could
+not check. It is read-only and starts no simulations. Run it only when the author asks, with
 `args = {repo, paper, data, claims: [{id, text, where}]}`; the lead checks the returned evidence before any paper
 text changes. The kit's tests check that printed numbers match their sources; this workflow checks whether the
 wording is supported.

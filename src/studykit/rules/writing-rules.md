@@ -1,9 +1,12 @@
 # Writing rules for the manuscript
 
 Each rule has an id, the rule, how a reviewer decides whether a sentence
-breaks it, and an example of a violation with its fix. A reviewing agent
-reads every sentence of the abstract, the sections and the captions and
-reports each violation as file, line, rule id, the sentence, and a rewrite.
+breaks it, and an example of a violation with its fix. The rules are grouped
+by kind of check, one `## ` heading per kind, and each group names the
+material its check needs. A reviewing agent is handed one group, printed by
+`python -m studykit rules --group NAME`, and the annex entries for that
+group's ids, not the whole file. It reports each violation as "Reviewer
+output" sets out.
 
 This file is the shared core. It comes from study-kit
 (https://github.com/DanielChahine004/study-kit) and every repository holds a
@@ -18,9 +21,18 @@ its own examples. The annex may also
   and this file differ, the annex wins;
 - add a rule of its own, numbered L1, L2, ... so it never collides with a
   core id.
-A reviewer reads both.
+A reviewer reads its group and the annex entries for that group's ids.
+
+The S rules are drawn from a supervisor's edits to a first manuscript
+(abstract and introduction). Where they pull against brevity, define, name
+and give the reason, then stop; the explicitness is wanted, a restatement is
+not.
 
 ## Purpose plan
+
+Decides whether the writeup was planned by purpose and whether each
+sentence does its stated job. Material: the plan file
+`report/purpose-<paper>.md` and the manuscript.
 
 W1. Before a writeup is drafted, the purpose of each unit is named from the
 top down: the paper's claim, each section's job, each paragraph's point,
@@ -69,7 +81,12 @@ Caption purposes go under a heading `## Captions`. A subsection has no entry of 
 section, in order. A paragraph is a block of prose between blank lines; a
 float, a display or a block of commands alone is not one.
 
-## Evidence
+## Evidence and numbers
+
+Decides whether each number, comparison, claim about other work and
+description of the method rests on its source. Material: the manuscript, its
+facts and sources files, the stored results, the scripts the method sentences
+describe, and the cited passages.
 
 E1. Every number in the prose points at a table or figure printed in the
 manuscript. A result that carries an argument of the paper is printed in a
@@ -109,48 +126,20 @@ moves when the result moves.
 Test: every number in the abstract, results, discussion and conclusion
 that is not a design's name is a \fact, a \claim's or in a table.
 
-E5. A limitation is stated once, in the place it applies.
-Test: the same caveat does not appear in more than one section.
+S10. A percentage is typeset with no space before the sign.
+Test: no `\,\%` or `~\%` in the source; `12\%`, `\fact{x}\%`.
 
-E6. A trend carried by the argument is drawn as a figure in the body,
-and the numbers behind it are printed as a table in an appendix.
-Test: a body table whose rows sample an ordered parameter (a length, an
-index, a thickness, a time window) and whose argument is how a quantity
-changes along it is replaced in the body by a figure and moved to an
-appendix. A table stays in the body only when its rows are a few unordered
-configurations that a plot would not make clearer. A figure that would
-need more than four series in one panel is split into panels or replaced
-by the ratio the argument is about. The appendix table keeps every number
-the prose quotes, and the body cites both, as in "(Fig. 3, Table B2)". E1
-holds with an appendix table counting as printed.
-Violation: a seven-row table of a bound against a design parameter,
-carrying the claim that the bound is non-monotonic.
-Fix: the bound plotted against the parameter in the body, with the table
-in an appendix.
+I4. A description of a method, gate or algorithm states what the code
+does.
+Test: the sentence can be matched to a line of the script it describes.
+A paraphrase that the code does not implement is a violation.
 
-E7. A figure with several panels letters them (a), (b), (c) through
-`figures.label_panels`, and its caption refers to every panel by its
-letter.
-Test: the figure's panels carry their letters and the caption mentions
-each one, singly or as a range, "(a to c)". An image made outside the kit
-(a photo, a diagram) follows the same rule by hand, since no check can see
-inside it.
-Violation: a three-panel figure whose caption says "Left, middle and
-right".
-Fix: "(a) Bound against length. (b) ... (c) ..."
+## Figures and captions
 
-E8. A figure is preferred to text wherever a figure is easier for a reader
-to interpret: a chart for a result, a schematic for a method or a pipeline,
-a diagram for a geometry. Figures are welcome, and not every result or
-method needs one. Before a paragraph that describes a result, a comparison
-or a procedure is written, ask whether a figure would be easier to
-interpret there. Stop adding figures when another figure would crowd the
-paper or dilute the main figures. The text states the point of a figure and
-tells the reader what to look at, and does not repeat in words what the
-figure already shows. Exact values that a reader looks up stay in a table,
-in an appendix beside the figure (with E6).
-
-## Figures
+Decides whether each figure and table shows its comparison honestly and
+whether each caption identifies what is shown. Material: the rendered figures
+and tables, the scripts that draw them, their captions and the sentences that
+cite them.
 
 A figure is paper quality when a reader can see its one comparison at
 print size, in greyscale, from the figure and its caption alone. F1-F8 hold for every kind of figure:
@@ -225,7 +214,63 @@ Before a figure is called done it is rendered and looked at, at print
 size and once in greyscale: no overlap, nothing cropped, every series told
 apart.
 
-## Inference
+E6. A trend carried by the argument is drawn as a figure in the body,
+and the numbers behind it are printed as a table in an appendix.
+Test: a body table whose rows sample an ordered parameter (a length, an
+index, a thickness, a time window) and whose argument is how a quantity
+changes along it is replaced in the body by a figure and moved to an
+appendix. A table stays in the body only when its rows are a few unordered
+configurations that a plot would not make clearer. A figure that would
+need more than four series in one panel is split into panels or replaced
+by the ratio the argument is about. The appendix table keeps every number
+the prose quotes, and the body cites both, as in "(Fig. 3, Table B2)". E1
+holds with an appendix table counting as printed.
+Violation: a seven-row table of a bound against a design parameter,
+carrying the claim that the bound is non-monotonic.
+Fix: the bound plotted against the parameter in the body, with the table
+in an appendix.
+
+E7. A figure with several panels letters them (a), (b), (c) through
+`figures.label_panels`, and its caption refers to every panel by its
+letter.
+Test: the figure's panels carry their letters and the caption mentions
+each one, singly or as a range, "(a to c)". An image made outside the kit
+(a photo, a diagram) follows the same rule by hand, since no check can see
+inside it.
+Violation: a three-panel figure whose caption says "Left, middle and
+right".
+Fix: "(a) Bound against length. (b) ... (c) ..."
+
+E8. A figure is preferred to text wherever a figure is easier for a reader
+to interpret: a chart for a result, a schematic for a method or a pipeline,
+a diagram for a geometry. Figures are welcome, and not every result or
+method needs one. Before a paragraph that describes a result, a comparison
+or a procedure is written, ask whether a figure would be easier to
+interpret there. Stop adding figures when another figure would crowd the
+paper or dilute the main figures. The text states the point of a figure and
+tells the reader what to look at, and does not repeat in words what the
+figure already shows. Exact values that a reader looks up stay in a table,
+in an appendix beside the figure (with E6).
+
+R13. A caption identifies what is shown, in at most 60 words, or 80 for a
+figure of three or more panels or a table of more than six columns.
+Test: the caption names the quantity and its units, the design points or
+region, and the meaning of any mark, line style, bold or symbol not
+defined in the text. It holds no finding, no interpretation and no
+definition the method already gives. A finding belongs in the text that
+cites the figure, with its number. An appendix opens with one paragraph
+naming the sections its tables support, and a table has no separate
+lead-in that restates its caption.
+Violation: "(b) In the interior there is no minimum, and the bound falls
+monotonically to the shortest length tested."
+Fix: "(b) The 10 mm-inset interior."
+
+## Inference and claim strength
+
+Decides whether each conclusion, claim of capability and quoted
+resolution is worded no stronger than its evidence and states the conditions
+it needs, no earlier than the section that establishes it. Material: the
+manuscript and the results it cites.
 
 I1. A conclusion carries the strength of its evidence.
 Test: a sentence that draws a conclusion from the results uses
@@ -242,12 +287,25 @@ points forward with a section reference.
 I3. A concern is stated as a possibility and its check as the test.
 Test: "could reflect", "to test this", not "it is clear that".
 
-I4. A description of a method, gate or algorithm states what the code
-does.
-Test: the sentence can be matched to a line of the script it describes.
-A paraphrase that the code does not implement is a violation.
+S5. A capability or applicability claim states its extent (with I1).
+Test: "can be engineered", "is a design parameter", "applies to" carries
+its limit or qualifier.
+Violation: "so it can be set by design"
+Fix: "so the scattering can be engineered, at least to a certain extent"
 
-## Register
+S7. A resolution states its statistic and coordinate each time it is
+quoted.
+Test: every quoted resolution carries FWHM, standard deviation or RMS,
+and transverse or depth.
+Violation: "has reached 0.60 mm FWHM transverse and a depth resolution
+of 1.66 mm"
+Fix: "has achieved a transverse spatial resolution of 0.60 mm FWHM and a
+depth resolution of 1.66 mm FWHM"
+
+## Register and wording
+
+Decides voice, sentence form and word choice, sentence by sentence.
+Material: the manuscript text, and the annex entry for the venue (R8).
 
 R1. Impersonal voice throughout, except that the paper may state its own
 aim.
@@ -328,25 +386,59 @@ repository, is exempt.
 Violation: "Four runs of the T = 10 mm design keep an unscattered bulk".
 Fix: "Four simulations of the T = 10 mm design keep an unscattered bulk".
 
-R13. A caption identifies what is shown, in at most 60 words, or 80 for a
-figure of three or more panels or a table of more than six columns.
-Test: the caption names the quantity and its units, the design points or
-region, and the meaning of any mark, line style, bold or symbol not
-defined in the text. It holds no finding, no interpretation and no
-definition the method already gives. A finding belongs in the text that
-cites the figure, with its number. An appendix opens with one paragraph
-naming the sections its tables support, and a table has no separate
-lead-in that restates its caption.
-Violation: "(b) In the interior there is no minimum, and the bound falls
-monotonically to the shortest length tested."
-Fix: "(b) The 10 mm-inset interior."
+S6. A trade-off is stated as a cost, with its number, in a full sentence
+(with R4).
+Test: a penalty reads "comes at the cost of" or "at the expense of"
+with the quantity, not a colon or a bare "It costs X".
+Violation: "It costs energy resolution: the median energy bound rises
+from 3.2 to 4.1 %."
+Fix: "Increased scattering comes at the cost of poorer energy
+resolution, the median energy bound rising from 3.2 to 4.1 %."
 
-## Precision
+S9. Plain, conventional connectives over compressed ones.
+Test: prefer "via several methods, including" to a bare "with ...,
+with ...", "determines" to "sets", "where" to "in which", "detected" to
+"delivered", "From these, X is estimated" to "X are the only
+information about Y".
+Violation: "has since been pursued with subsurface laser engraving, with
+laser-induced optical barriers and with nanocomposite scintillators, in
+which the particle loading sets how strongly the bulk scatters"
+Fix: "has since been pursued via several methods, including subsurface
+laser engraving, laser-induced optical barriers and nanocomposite
+scintillators, where the particle loading determines how strongly the
+bulk scatters"
 
-Drawn from the supervisor's edits to the first manuscript (abstract and
-introduction, November 2026). Where these pull against brevity, define,
-name and give the reason, then stop; the explicitness is wanted, a
-restatement is not.
+## Definitions and naming
+
+Decides whether every term, symbol, abbreviation, object, material and
+piece of prior work is introduced where a reader first meets it, and whether
+every subject has a referent. Material: the abstract, the introduction and the
+method, read in order, and the annex lists (D1, D2).
+
+D1. Every term is defined at first use.
+Test: every term coined for this study, and every term listed in
+`writing-terms.md` D1, is defined in words the first time it appears in
+the abstract, again in the introduction, and again in the method.
+
+D2. Every symbol is defined in words at first use in each of the
+abstract, the introduction and the method, and keeps one meaning and one
+typography everywhere after.
+Test: grep every math symbol in prose -- the list is in
+`writing-terms.md` D2 -- and find its definition earlier in the same part.
+
+D3. Every subject and every pronoun has a referent the reader can name.
+Test: a sentence does not open with "the numbers", "the results", "the
+values", "the figures", "this", "it", "these" or "either" unless the
+noun they stand for appears in the previous sentence. Otherwise the
+sentence names the thing.
+Violation: "The numbers are comparisons between designs rather than
+predicted resolutions."
+Fix: "The bounds of Section 3 are comparisons between designs rather
+than predicted resolutions."
+
+D4. A cross-reference names what it points at.
+Test: "Table 5" is accompanied by what the table shows, so the sentence
+reads without turning the page.
 
 S1. Every abbreviation is expanded at first use in the abstract and again
 in the introduction, devices included.
@@ -386,30 +478,6 @@ Violation: "That body of work takes the optics of the crystal as given."
 Fix: "The optical properties of the scintillator are assumed fixed, and
 optical scattering in LYSO is negligible at the scale of the crystal."
 
-S5. A capability or applicability claim states its extent (with I1).
-Test: "can be engineered", "is a design parameter", "applies to" carries
-its limit or qualifier.
-Violation: "so it can be set by design"
-Fix: "so the scattering can be engineered, at least to a certain extent"
-
-S6. A trade-off is stated as a cost, with its number, in a full sentence
-(with R4).
-Test: a penalty reads "comes at the cost of" or "at the expense of"
-with the quantity, not a colon or a bare "It costs X".
-Violation: "It costs energy resolution: the median energy bound rises
-from 3.2 to 4.1 %."
-Fix: "Increased scattering comes at the cost of poorer energy
-resolution, the median energy bound rising from 3.2 to 4.1 %."
-
-S7. A resolution states its statistic and coordinate each time it is
-quoted.
-Test: every quoted resolution carries FWHM, standard deviation or RMS,
-and transverse or depth.
-Violation: "has reached 0.60 mm FWHM transverse and a depth resolution
-of 1.66 mm"
-Fix: "has achieved a transverse spatial resolution of 0.60 mm FWHM and a
-depth resolution of 1.66 mm FWHM"
-
 S8. Prior work is placed in time.
 Test: a historical sequence carries its era ("in the 1970s", "in the
 1990s", "more recently").
@@ -417,50 +485,11 @@ Violation: "and entered practice in modular gamma cameras (Milster 1990)"
 Fix: "and entered practice in modular gamma cameras in the 1990s
 (Milster 1990)"
 
-S9. Plain, conventional connectives over compressed ones.
-Test: prefer "via several methods, including" to a bare "with ...,
-with ...", "determines" to "sets", "where" to "in which", "detected" to
-"delivered", "From these, X is estimated" to "X are the only
-information about Y".
-Violation: "has since been pursued with subsurface laser engraving, with
-laser-induced optical barriers and with nanocomposite scintillators, in
-which the particle loading sets how strongly the bulk scatters"
-Fix: "has since been pursued via several methods, including subsurface
-laser engraving, laser-induced optical barriers and nanocomposite
-scintillators, where the particle loading determines how strongly the
-bulk scatters"
-
-S10. A percentage is typeset with no space before the sign.
-Test: no `\,\%` or `~\%` in the source; `12\%`, `\fact{x}\%`.
-
-## Definitions
-
-D1. Every term is defined at first use.
-Test: every term coined for this study, and every term listed in
-`writing-terms.md` D1, is defined in words the first time it appears in
-the abstract, again in the introduction, and again in the method.
-
-D2. Every symbol is defined in words at first use in each of the
-abstract, the introduction and the method, and keeps one meaning and one
-typography everywhere after.
-Test: grep every math symbol in prose -- the list is in
-`writing-terms.md` D2 -- and find its definition earlier in the same part.
-
-D3. Every subject and every pronoun has a referent the reader can name.
-Test: a sentence does not open with "the numbers", "the results", "the
-values", "the figures", "this", "it", "these" or "either" unless the
-noun they stand for appears in the previous sentence. Otherwise the
-sentence names the thing.
-Violation: "The numbers are comparisons between designs rather than
-predicted resolutions."
-Fix: "The bounds of Section 3 are comparisons between designs rather
-than predicted resolutions."
-
-D4. A cross-reference names what it points at.
-Test: "Table 5" is accompanied by what the table shows, so the sentence
-reads without turning the page.
-
 ## Paragraphs
+
+Decides whether each paragraph carries one topic in the set order, and
+whether each limitation is stated once. Material: the manuscript, read
+paragraph by paragraph and across sections.
 
 P1. A paragraph carries one topic.
 Test: the paragraph can be summarised in one sentence and every sentence
@@ -474,12 +503,16 @@ qualifies, not interleaved with it.
 P3. A results paragraph runs in the order what is shown (with the table
 or figure), the observation, the reading of it.
 
+E5. A limitation is stated once, in the place it applies.
+Test: the same caveat does not appear in more than one section.
+
 ## Machine-writing tics
 
 Habits of generated prose. An agent that drafts or revises the manuscript
 checks each sentence it writes against T1-T10 and rewrites any that has
 one. No script checks them, because a pattern cannot tell a tic from a
 plain sentence that shares its words.
+Material: the manuscript text.
 
 T1. No negation-first reveal. A sentence states what a thing is; it does
 not first deny a reading nobody proposed.
@@ -573,7 +606,8 @@ The kit's tests (`studykit.testing`, collected by each repository's
   that state a number with no source, for E1;
 - S1: an abbreviation's first use in the abstract and the introduction sits
   inside its expansion;
-- S10 and units: a number is joined to its unit by a thin space;
+- units: a number is joined to its unit by a thin space (S10, the
+  percentage sign, is not checked);
 - figures: vector PDF in the papers' faces, drawn at the width it prints at,
   no legend over the data, no lettering under the minimum size; E7: panels
   lettered and each named by its letter in the caption; of F3-F5, at save
@@ -585,11 +619,9 @@ The kit's tests (`studykit.testing`, collected by each repository's
 - the build: no undefined reference, no line into the margin, the venue's
   page and abstract limits.
 
-The register, definition and paragraph rules are decided by reading one
-file, by the agent that writes the prose and by the reviewer, as are T1-T10
-and S2-S9. E8 is a matter of judgement, with no check, as are F1, F2, F6,
-F8 and the parts of F3-F5 that no check below names. W1-W4, the
-sentence-level part of W5 and W7 are decided by reading too. E3, the outward
-half of E2, and the part of I1 that depends on what else has been published
-can only be checked against the literature, which the repository does not
-contain.
+Every other rule, and every part of the rules above that no check names, is
+decided by reading, by the agent that writes the prose and by the reviewer
+handed the rule's group. E8, F1, F2, F6 and F8 are matters of judgement, with
+no check. E3, the outward half of E2, and the part of I1 that depends on what
+else has been published can only be checked against the literature, which the
+repository does not contain.
