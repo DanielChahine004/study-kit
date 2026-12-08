@@ -224,7 +224,7 @@ file and says whether it is a computed macro or hand-typed; `support` asks wheth
 trend exceeds run-to-run noise and seeks a simpler explanation; `qualifier` asks whether the sentence states every
 condition the claim needs; `figure` checks the cited figure or table and its caption against the sentence. One
 verifier then opens the evidence of every finding, seeing only the finding, and marks it confirmed, rejected or could
-not check. It is read-only and starts no simulations. Run it only when the author asks, with
+not check. It is read-only and starts no simulations. Run it before a headline claim goes into a paper, once per version of the claim, with
 `args = {repo, paper, data, claims: [{id, text, where}]}`; the lead checks the returned evidence before any paper
 text changes. The kit's tests check that printed numbers match their sources; this workflow checks whether the
 wording is supported.

@@ -1,7 +1,7 @@
 export const meta = {
   name: 'paper-claim-check',
   description: 'Check up to 2 paper claims with one agent per kind of check (source, support, qualifier, figure), then one verifier opens the evidence of every finding; read-only',
-  whenToUse: 'The user asks, in their own words, to run the paper claim check on named claims of one paper (at most 2 per run). The lead checks the returned evidence before changing any paper text.',
+  whenToUse: 'Before a headline claim goes into a paper: run by default, once per version of the claim, on at most 2 claims per run; a rerun needs a changed claim or the user\'s word. The lead checks the returned evidence before changing any paper text and logs the run in plan/workflow_runs.md.',
   phases: [
     { title: 'Check', detail: 'per claim, four agents each hold one kind of check and its rules group', model: 'opus' },
     { title: 'Verify', detail: 'one agent opens the evidence of every finding and confirms or rejects it', model: 'opus' },

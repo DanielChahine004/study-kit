@@ -22,6 +22,7 @@ These rules are shared by every repository made from study-template. `(TEMPLATE:
 - `report/writing-terms.md` is this paper's annex (terms, symbols, venue, rule overrides by id); add to it whenever the manuscript coins a term.
 - Plan before drafting: `report/purpose-paper.md` holds the claim, each section's job and each paragraph's point. When the content stops fitting, change the plan first, then the text.
 - `report/brief.md` says what the study is for and what would make it wrong; write it before the first result.
+- Before a headline claim goes into a paper, run the kit's claim-check workflow (`workflows/paper-claim-check.js` in study-kit) on the claim: one run per version of the claim, with no hand-started substitute; a rerun needs a changed claim or the user's word. Check each finding yourself, then add one line to `plan/workflow_runs.md`: date, workflow, claim, tokens, findings raised, findings confirmed, what changed.
 
 ## Tests and changes
 - `pixi run test` before any push. Study-specific checks belong in `tests/test_study.py`.
