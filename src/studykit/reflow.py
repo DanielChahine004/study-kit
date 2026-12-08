@@ -2,6 +2,7 @@
 
     python -m studykit reflow                  # every paper's sections/*.tex, from kit.toml
     python -m studykit reflow paper/sections/x.tex
+    python -m studykit reflow --check          # change nothing; list the files it would change, exit 1 if any
 
 A collaborator's edit in Overleaf joins the paragraph it touches onto one
 line, so in a hard-wrapped source every old line end shows as a change.
@@ -50,6 +51,15 @@ def default_paths(cfg=None):
 
 
 def main(paths=None):
+    paths = list(paths or [])
+    if "--check" in paths:
+        paths.remove("--check")
+        cfg = config.load()
+        from studykit.register import reflow_changes
+        hits = reflow_changes([pathlib.Path(p).resolve() for p in paths] or default_paths(cfg), cfg["root"])
+        for f, i, t in hits:
+            print(f"{f}:{i}: would be joined to the line before: {t}")
+        sys.exit(1 if hits else 0)
     for p in map(pathlib.Path, paths or default_paths()):
         text = p.read_text(encoding="utf-8")
         new = reflow(text)

@@ -11,7 +11,9 @@ editing the kit.
 - sources:  every \\fact and \\claim holds, sources.tex is current (writing rules E1, E3, E4)
 - figures:  vector PDF, the papers' faces, drawn at the width it prints at
 - build:    no undefined or doubled reference, no line into the margin; venue limits
-- prose:    abbreviations spelled out at first use (S1), units joined by a thin space
+- prose:    abbreviations spelled out at first use (S1), units joined by a thin space, no em-dash (R10),
+            one line per paragraph (reflow changes nothing)
+- latex:    \\ref tied to its noun by ~, \\caption below a tabularx, \\label{sec:...} under every \\section
 - structure: floats before the references, every figure and table referred to, every appendix reached
 - rules:    the repository's copy of the core writing rules is the kit's, and so is the marked part of
             [rules] agent (CLAUDE.md) when kit.toml sets it
@@ -42,7 +44,7 @@ from pathlib import Path
 
 import pytest
 
-from studykit import __version__, config, fresh, purpose, rules, snapshot
+from studykit import __version__, config, fresh, purpose, reflow, register, rules, snapshot
 
 _CFG = config.load()
 ROOT = _CFG["root"]
@@ -385,6 +387,46 @@ def test_units_joined_by_a_thin_space(paper):
             line = re.sub(r"\$[^$]*\$", " ", line)
             bad += [f"{name}:{i}: {line[max(0, m.start() - 20):m.end()]}" for m in UNIT.finditer(line)]
     assert not bad, f"{paper}: units not joined by \\,: " + "; ".join(bad)
+
+
+def _listed(hits):
+    return "\n".join(f"  {f}:{i}: {t}" for f, i, t in hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_no_em_dash_in_prose(paper):
+    """Writing rule R10: no em-dash (--- or the character) in prose; math, comments, \\url and TikZ are not prose."""
+    hits = register.em_dashes(register.body_files(paper, _CFG))
+    assert not hits, f"{paper}: em-dashes in prose (R10); use a comma, a full stop or a parenthesis:\n" + _listed(hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_one_line_per_paragraph(paper):
+    """Each prose paragraph of sections/*.tex is one line, as Overleaf writes it: reflow would change nothing."""
+    paths = sorted((ROOT / config.paper_dir(paper, _CFG) / "sections").glob("*.tex"))
+    hits = register.reflow_changes(paths, ROOT)
+    assert not hits, f"{paper}: paragraphs over several lines; run `python -m studykit reflow`:\n" + _listed(hits)
+
+
+# --- LaTeX house style -----------------------------------------------------------------
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_every_reference_is_tied_to_its_noun(paper):
+    """Table~\\ref{...}, not Table \\ref{...}: the ~ keeps the number on the line of its noun."""
+    hits = register.ref_without_tie(register.body_files(paper, _CFG))
+    assert not hits, f"{paper}: a \\ref after a plain space; write ~ before it:\n" + _listed(hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_table_captions_sit_below_a_tabularx(paper):
+    hits = register.caption_above_tabularx(register.paper_files(paper, _CFG))
+    assert not hits, f"{paper}: \\caption before \\end{{tabularx}}; put it after:\n" + _listed(hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_every_section_has_a_label_on_the_next_line(paper):
+    hits = register.section_without_label(register.body_files(paper, _CFG))
+    assert not hits, f"{paper}: a \\section without \\label{{sec:...}} on the next line:\n" + _listed(hits)
 
 
 # --- the rules -------------------------------------------------------------------------

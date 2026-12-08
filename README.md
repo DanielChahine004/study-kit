@@ -80,6 +80,11 @@ machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "corresponde
   Overleaf remote and makes the first (adopting) push; `push` and `pull` follow (see the module's docstring).
 - `python -m studykit reflow [paths]`: one line per prose paragraph, as Overleaf's editor writes
   them; with no paths, every paper's `sections/*.tex` from kit.toml. It fails if any word would move.
+  `--check` changes nothing and exits 1 if a file would change.
+- `python -m studykit register [paper] [--out DIR]`: writes `report/register-<paper>.md`, lines a pattern
+  flags for a reader (R1, R4, R5, R6, the words of T1-T10, history wording, floats placed with h, files
+  without `% !TeX root`, an unwritten brief); never a failure. `Register off: R4, T8` in
+  `report/writing-terms.md` drops rules. A paper repo's pixi task: `register = "python -m studykit register"`.
 - `studykit.fresh.run(root, command)`: runs a command on the last commit in a local clone, with an
   empty `HOME`, no `PAPERSTORE`, `STUDYKIT_NO_UPDATE=1` and `STUDYKIT_FRESH=1`.
 
@@ -193,6 +198,14 @@ Job: <the section's job>
   The purposes themselves (W1-W4, W7) are judged by reading.
 
 The markers `slow` and `release` are registered by the kit's pytest plugin.
+
+## Checks added in 1.13
+
+- `test_no_em_dash_in_prose`: R10, no `---` or em-dash character outside math, comments, `\url`, TikZ.
+- `test_one_line_per_paragraph`: `reflow` would change no `sections/*.tex` file.
+- `test_every_reference_is_tied_to_its_noun`: no `Table \ref{...}` with a plain space (lists and ranges pass).
+- `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
+- `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
 ```python
 # tests/test_kit.py

@@ -912,3 +912,114 @@ def test_the_workflow_parses(tmp_path):
     f.write_text("(async () => {\n" + js + "\n})\n")
     r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# --- writing checks and the register report (1.13.0) ------------------------------------------
+
+from studykit import register as G  # noqa: E402
+
+# made-up prose; NOT holds math, a comment, a \url and a citation that would hit if they were prose
+NOT = ("The bound falls $a---b$ and $x: y; z$. % we lose --- here: yes; no\n"
+       "See \\url{https://example.org/a---b:c;d} and \\citep{Key:2020;x} for the full table of results.\n")
+
+
+def _f(text):
+    return {"p/sections/a.tex": text}
+
+
+def test_em_dashes_are_found_in_prose_only():
+    assert G.em_dashes(_f("The yield rises --- then falls.\nIt rises \u2014 slowly.\n")) == [
+        ("p/sections/a.tex", 1, "The yield rises --- then falls."), ("p/sections/a.tex", 2, "It rises \u2014 slowly.")]
+    assert G.em_dashes(_f(NOT + "\\begin{tikzpicture}\\node{a---b};\\end{tikzpicture}\nA range 2--4 holds.\n")) == []
+
+
+def test_the_register_finds_each_rule_and_skips_math_comments_urls_and_citations():
+    hits = G.register_hits(_f("We fit the model: it holds; the payoff is cheap.\n\n"
+                              "It is not a collection effect. It is a pattern effect.\n\n"
+                              "The median hides the rim. The key result follows here now.\n\n"
+                              "One might think so, and it is wrong.\n\n"
+                              "Five designs agree within two percent. The sixth does not.\n\n"
+                              "Six designs. The error is a bias wearing the costume of noise.\n\n"
+                              "The bound rises with the length of the crystal, and that is the kind of thing.\n\n"
+                              "\\section{What the interior means}\n"))
+    assert {r for r, h in hits.items() if h} == {"R1", "R4", "R5", "R6", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"}
+    assert not any(G.register_hits(_f(NOT)).values())
+
+
+def test_t10_and_a_sentence_after_a_display_equation():
+    hits = G.register_hits(_f("The upshot is a smaller bound for every design.\n"))
+    assert [r for r, h in hits.items() if h] == ["T10"]
+    text = "The bound is estimated by\n\\begin{equation}\na = b\n\\end{equation}\nin three ways.\n"
+    assert not G.register_hits(_f(text))["T8"]
+
+
+def test_history_wording_is_found_outside_citations():
+    assert [i for _, i, _ in G.history(_f("Fine.\nThe fit originally took longer.\n"))] == [2]
+    assert G.history(_f("As \\citet{previously took} shows, the bound falls.\n" + NOT)) == []
+
+
+def test_reflow_check_finds_a_wrapped_paragraph(tmp_path):
+    (tmp_path / "a.tex").write_text("One line\nwrapped.\n")
+    (tmp_path / "b.tex").write_text("One line.\n\n\\begin{equation}\na\n\\end{equation}\n")
+    assert G.reflow_changes([tmp_path / "a.tex", tmp_path / "b.tex"], tmp_path) == [("a.tex", 1, "One line")]
+
+
+def test_the_brief_is_flagged_only_when_results_exist_and_it_is_the_placeholder(tmp_path):
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report/brief.md").write_text("# Brief\n\n" + G.BRIEF_PLACEHOLDER + " What would make it wrong.\n")
+    assert G.brief_unwritten(tmp_path) == []
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results/x.json").write_text("{}")
+    assert len(G.brief_unwritten(tmp_path)) == 1
+    (tmp_path / "report/brief.md").write_text("# Brief\n\nThe study tests whether scattering lowers the bound.\n")
+    assert G.brief_unwritten(tmp_path) == []
+    (tmp_path / "report/brief.md").unlink()
+    assert "missing" in G.brief_unwritten(tmp_path)[0][2]
+
+
+def test_float_placement_with_h_is_found():
+    assert [i for _, i, _ in G.float_here(_f("\\begin{figure}[htbp]\n\\end{figure}\n\\begin{table}[H]\n\\end{table}\n"))] == [1, 3]
+    assert G.float_here(_f("\\begin{figure}[tbp]\n\\end{figure}\n% \\begin{figure}[h]\n")) == []
+
+
+def test_a_caption_above_a_tabularx_is_found():
+    above = "\\begin{table}[tbp]\n\\caption{Rows.}\n\\begin{tabularx}{x}{l}\na\n\\end{tabularx}\n\\end{table}\n"
+    below = "\\begin{table}[tbp]\n\\begin{tabularx}{x}{l}\na\n\\end{tabularx}\n\\caption{Rows.}\n\\end{table}\n"
+    assert [i for _, i, _ in G.caption_above_tabularx(_f(above))] == [2]
+    assert G.caption_above_tabularx(_f(below + "% \\caption{x}\\end{tabularx}\n")) == []
+
+
+def test_a_reference_after_a_plain_space_is_found_and_lists_and_ranges_are_not():
+    assert [i for _, i, _ in G.ref_without_tie(_f("Fine.\nAs Table \\ref{t} shows.\nSee Eq.\\eqref{e}.\n"))] == [2, 3]
+    ok = ("Tables~\\ref{a}, \\ref{b} and \\ref{c}, Sections~\\ref{x}--\\ref{y}, Eq.~(\\ref{e}) and~\\autoref{f}.\n"
+          "% Table \\ref{t}\n")
+    assert G.ref_without_tie(_f(ok)) == []
+
+
+def test_a_section_without_a_label_below_it_is_found():
+    assert [i for _, i, _ in G.section_without_label(_f("\\section{Method}\nText.\n\\section{Results}\n\\label{fig:x}\n"))] == [1, 3]
+    ok = "\\section{Method}\n\\label{sec:method}\n\\section{Results}\\label{sec:results}\n\\section*{Thanks}\n"
+    assert G.section_without_label(_f(ok)) == []
+
+
+def test_an_input_file_without_a_root_line_is_found_and_main_and_generated_files_are_not():
+    files = {"p/main.tex": "\\documentclass{article}", "p/sections/a.tex": "% !TeX root = ../main.tex\nx",
+             "p/sections/b.tex": "\\section{B}", "p/tables/t.tex": "% generated by tables.py -- do not edit\nx"}
+    assert G.missing_root_line(files) == [("p/sections/b.tex", 1, "\\section{B}")]
+
+
+def test_the_register_command_writes_a_report_and_the_annex_turns_a_rule_off(tmp_path, monkeypatch):
+    (tmp_path / "p/sections").mkdir(parents=True)
+    (tmp_path / "kit.toml").write_text("[papers.p]\n")
+    (tmp_path / "p/main.tex").write_text("\\usepackage{a}\n\\begin{document}\n\\input{sections/a}\n\\end{document}\n")
+    (tmp_path / "p/sections/a.tex").write_text("We fit it: once; twice.\n")
+    monkeypatch.chdir(tmp_path)
+    G.main(["p", "--out", str(tmp_path / "out")])
+    text = (tmp_path / "out/register-p.md").read_text()
+    assert "p/sections/a.tex:1  R1  We fit" in text and "- R4: 1" in text and "- R5: 1" in text
+    assert "## Current, not history" in text and "p/sections/a.tex:1  \\section" not in text
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report/writing-terms.md").write_text("# Terms\n\nRegister off: R4, R5\n")
+    G.main(["p"])
+    text = (tmp_path / "report/register-p.md").read_text()
+    assert "## R4" not in text and "## R5" not in text and "## R1" in text and "takes out (`Register off:` in report/writing-terms.md): R4, R5" in text

@@ -510,8 +510,9 @@ Test: the same caveat does not appear in more than one section.
 
 Habits of generated prose. An agent that drafts or revises the manuscript
 checks each sentence it writes against T1-T10 and rewrites any that has
-one. No script checks them, because a pattern cannot tell a tic from a
-plain sentence that shares its words.
+one. No test fails on them, because a pattern cannot tell a tic from a
+plain sentence that shares its words; `python -m studykit register` lists
+the hits a pattern can find, for a reader to judge.
 Material: the manuscript text.
 
 T1. No negation-first reveal. A sentence states what a thing is; it does
@@ -617,7 +618,19 @@ The kit's tests (`studykit.testing`, collected by each repository's
   job for every section and a numbered, non-empty point for every paragraph of
   the manuscript;
 - the build: no undefined reference, no line into the margin, the venue's
-  page and abstract limits.
+  page and abstract limits;
+- R10, the em-dash half: no em-dash in prose;
+- one line per paragraph: `reflow` would change no section file;
+- LaTeX house style: a `\ref` tied to its noun by `~`, a `\caption` below a
+  tabularx, a `\label{sec:...}` on the line under each `\section`.
+
+`python -m studykit register [paper]` writes `report/register-<paper>.md`, a
+report for a reader to judge and never a failure: the lines a pattern finds
+for R1, R4, R5, R6 and the words of T1-T10 (not T8's verbless sentences, nor
+T1's general "not X but Y"), with a count per rule; wording that tells the
+study's history; floats placed with h, input files without a `% !TeX root`
+line, and a brief still the template's once results exist. A line
+`Register off: R4, T8` in `writing-terms.md` takes those rules out of it.
 
 Every other rule, and every part of the rules above that no check names, is
 decided by reading, by the agent that writes the prose and by the reviewer

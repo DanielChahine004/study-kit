@@ -5,8 +5,10 @@ python -m studykit rules --groups      the writing-rule groups (one kind of chec
 python -m studykit rules --group NAME  print one group (name or unique prefix) for a reviewer
 python -m studykit bump       pin pixi.toml to the newest release (then pixi install; `pixi run
                               kit-update` does all three)
-python -m studykit reflow [paths]   one line per prose paragraph, as Overleaf writes them (default: every
-                              paper's sections/*.tex)
+python -m studykit reflow [--check] [paths]   one line per prose paragraph, as Overleaf writes them (default:
+                              every paper's sections/*.tex); --check changes nothing and exits 1 if a file would change
+python -m studykit register [paper] [--out DIR]   the register report, DIR/register-<paper>.md (default report/):
+                              hits of R1, R4, R5, R6, the lexical tics and history wording, for a reader to judge
 python -m studykit sync       before the tests: move to a newer release if one is out (asks GitHub
                               every run, under a second); never fails, and does nothing offline, in CI,
                               or with STUDYKIT_NO_UPDATE=1
@@ -21,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from studykit import REPO, __version__, config, purpose, reflow, rules, snapshot
+from studykit import REPO, __version__, config, purpose, reflow, register, rules, snapshot
 
 CACHE = Path.home() / ".cache" / "study-kit" / "latest.json"
 
@@ -139,4 +141,4 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     {"status": lambda: print(status_line()), "rules": lambda: rules_cmd(sys.argv[2:]), "bump": bump, "sync": sync,
      "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
-     "purpose": lambda: purpose.main(sys.argv[2:])}[cmd]()
+     "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:])}[cmd]()
