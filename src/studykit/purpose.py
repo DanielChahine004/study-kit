@@ -46,9 +46,11 @@ def _braced(text, start):
     return None
 
 
-def manuscript(folder):
+def manuscript(folder, supplement=None):
     """The text of folder/main.tex with every \\input and \\include after \\begin{document} replaced by the
     file it names (recursively, comments stripped), except tables/ files, which only fill floats.
+    With `supplement` (a file of the folder, as kit.toml names it) its body is expanded the same way and
+    appended, so its sections need a place in the same plan.
     A missing file raises FileNotFoundError naming it."""
     folder = Path(folder)
 
@@ -67,7 +69,12 @@ def manuscript(folder):
 
     main = read("main.tex")
     head, sep, body = main.partition("\\begin{document}")
-    return head + sep + expand(body)
+    text = head + sep + expand(body)
+    if supplement:
+        text = text.partition("\\end{document}")[0]
+        body = read(supplement).partition("\\begin{document}")[2].partition("\\end{document}")[0]
+        text += "\n\n" + expand(body)
+    return text
 
 
 def _remove_envs(tex, names, repl=" "):
@@ -230,4 +237,4 @@ def main(args):
     cfg = config.load()
     if args[0] not in cfg["papers"]:
         sys.exit(f"{args[0]} is not a paper in kit.toml ({', '.join(cfg['papers']) or 'none'})")
-    print(skeleton(args[0], manuscript(cfg["root"] / config.paper_dir(args[0], cfg))), end="")
+    print(skeleton(args[0], manuscript(cfg["root"] / config.paper_dir(args[0], cfg), config.supplement(args[0], cfg))), end="")

@@ -239,6 +239,22 @@ or "AI tool") with the `Co-Authored-By:` names in the repository's git history: 
 dropped) with at least 10% of the co-authored commits must be named, and "mainly X" must be the family with over 50%.
 Set `[disclosure] humans` and `share` in `kit.toml`; a shallow clone or a missing git history skips the test with the reason.
 
+## A supplement beside the paper
+
+`[papers.X] supplement = "supplement.tex"` in kit.toml declares a second document of the same paper: its own
+`\documentclass` and `\title`, its body inputs from `sections/`, built apart (page limit and abstract limit are the
+paper's alone). The kit then reads both documents for `\fact` and `\claim`, the unit, one-line-paragraph, reference-tie
+and caption checks, the purpose plan (the supplement's sections get headings in the paper's plan) and the register
+report; the Overleaf push already sends every `.tex` of the paper's folder.
+
+Numbers cross between the two builds through two generated files, `xref-supplement.tex` and `xref-main.tex` (`python -m studykit xref`,
+which builds both documents and reads their `.aux` files). `main.tex` and the supplement `\input{xref-...}` in the preamble.
+In the main text `\suppref{tab:x}` prints "Table S3 (Supplementary Material)" at the first mention in a section and
+"Table S3" after; `\extref{sec:y}` prints the other document's bare number. A label the file lacks stops the build with a
+package error, under tectonic and pdfLaTeX alike. Tests: the supplement builds clean, the files are current, every reference
+resolves, and the supplement's tables (and figures) stand in the order the main text first mentions them. The supplement sets
+`\renewcommand{\thetable}{S\arabic{table}}` (and likewise figure).
+
 ## Releasing
 
 Run the kit's own tests first: from a repository with an environment with pytest, e.g.

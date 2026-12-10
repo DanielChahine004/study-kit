@@ -8,6 +8,8 @@
     tables = "step3_outputs.tables"       # its generated-tables module (TABLES, OUT, render(name), and
                                           # optionally macro(name), squash(text)); none if it has no tables
     purpose = "report/purpose-paper.md"   # its purpose plan (writing rules W1-W7); default report/purpose-<paper>.md; false: unchecked
+    supplement = "supplement.tex"         # a second document of the same paper, beside main.tex (studykit.xref); its sections,
+                                          # fit checks and captions are held to the paper's rules; the page limit is the paper's alone
 
     [checks]                              # optional; these are the defaults
     names = ["GATE"]                      # named, not abbreviated: exempt from S1
@@ -83,3 +85,15 @@ def paper_dir(name, cfg=None):
     """The writeup's folder, relative to the root: its `dir`, else its name."""
     cfg = cfg or load()
     return cfg["papers"].get(name, {}).get("dir", name)
+
+
+def documents(name, cfg=None):
+    """The paper's .tex entry points, relative to its folder: main.tex, then its `supplement` if kit.toml sets one."""
+    cfg = cfg or load()
+    extra = cfg["papers"].get(name, {}).get("supplement")
+    return ["main.tex"] + ([extra] if extra else [])
+
+
+def supplement(name, cfg=None):
+    """The paper's supplement entry point (relative to its folder), or None."""
+    return (documents(name, cfg) + [None])[1]

@@ -177,9 +177,9 @@ def strip_comments(line):
 
 
 def files(paper):
-    """main.tex and the sections (a paper) or chapters (a thesis) it is made of."""
+    """main.tex (and the supplement, if kit.toml sets one) and the sections (a paper) or chapters (a thesis) they are made of."""
     d = pdir(paper)
-    return [d / "main.tex"] + sorted((d / "sections").glob("*.tex")) + sorted((d / "chapters").glob("*.tex"))
+    return [d / n for n in _config.documents(paper, _CFG)] + sorted((d / "sections").glob("*.tex")) + sorted((d / "chapters").glob("*.tex"))
 
 
 @dataclass

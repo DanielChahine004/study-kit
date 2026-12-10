@@ -125,16 +125,17 @@ def paper_files(paper, cfg):
         out[key] = f.read_text(encoding="utf-8")
         for name in re.findall(r"\\(?:input|include)\{([^}#]+)\}", strip_comments(out[key])):
             visit(name)
-    visit("main.tex")
+    for doc in config.documents(paper, cfg):
+        visit(doc)
     return out
 
 
 def body_files(paper, cfg):
     """paper_files without the files only the preamble inputs (generated macros: sources, tables)."""
     files = paper_files(paper, cfg)
-    main = next(iter(files))
-    body = strip_comments(files[main]).split("\\begin{document}")[-1]
-    keep = {main}
+    d = config.paper_dir(paper, cfg)
+    roots = [f"{d}/{n}" for n in config.documents(paper, cfg) if f"{d}/{n}" in files]
+    keep = set(roots)
 
     def reach(text):
         for name in re.findall(r"\\(?:input|include)\{([^}#]+)\}", strip_comments(text)):
@@ -142,7 +143,8 @@ def body_files(paper, cfg):
                 if k not in keep and (k.endswith("/" + name) or k.endswith("/" + name + ".tex")):
                     keep.add(k)
                     reach(files[k])
-    reach(body)
+    for r in roots:
+        reach(strip_comments(files[r]).split("\\begin{document}")[-1])
     return {k: v for k, v in files.items() if k in keep}
 
 
@@ -334,6 +336,8 @@ def missing_root_line(files):
     generated is its generator's business and is skipped."""
     out = []
     for f, raw in list(files.items())[1:]:
+        if "\\documentclass" in raw:     # a document's own root file
+            continue
         first = raw.split("\n", 1)[0]
         if not re.match(r"%\s*!TeX root\s*=", first, re.I) and not re.match(r"%.*\bgenerated\b", first, re.I):
             out.append((f, 1, first[:160]))

@@ -21,6 +21,8 @@ editing the kit.
             entry is its DOI's record (where report/references.txt exists)
 - purpose:  every paper (relax: `[papers.X] purpose = false`, `[checks] purpose_plan = false`): the plan has a claim, a job for every
             section and a point for every paragraph (writing rules W5, W6); off for a paper that does not set it
+- supplement: each paper that sets `supplement = "supplement.tex"`: it builds clean, its cross-reference files are current,
+            every cross-reference resolves, its tables and figures are numbered in the order the main text first mentions them
 - panels:   a figure of several panels has each one named by letter in its caption
 - tables:   each paper that sets `tables = "<module>"` in kit.toml: its generated tables are current
             and the manuscript uses every one
@@ -53,22 +55,26 @@ _CFG = config.load()
 ROOT = _CFG["root"]
 PAPERS = sorted(_CFG["papers"])
 _ids = dict(ids=str)
+_SUPP = [p for p in PAPERS if config.supplement(p, _CFG)]
 TECTONIC = ROOT / ".pixi" / "envs" / "paper" / "bin" / "tectonic"
 FACES = re.compile(r"^(LMRoman\d+-\w+|Cm[a-z]+\d+|CM[A-Z]+\d+)$")      # Latin Modern text, Computer Modern math
 ACRONYM = re.compile(r"(?<!\w)([A-Za-z]*[A-Z][A-Za-z]*[A-Z][A-Za-z0-9]*?)s?(?!\w)")
 UNIT = re.compile(r"\d( ?)(mm|cm|nm|um|m|ps|ns|keV|MeV|GeV|eV|kHz|MHz|GHz|Hz|MBq|Bq)(?!\w)")
-REF = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref|pageref)\{([^}]*)\}")
+REF = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref|pageref|suppref|extref)\{([^}]*)\}")
 _logs = {}
 
 
 # --- reading a paper -------------------------------------------------------------------
 
 def tex_files(paper):
-    """{name: text, comments stripped} for main.tex and every section it inputs."""
+    """{name: text, comments stripped} for main.tex and every section it inputs, then the supplement and its sections."""
     d = ROOT / config.paper_dir(paper, _CFG)
-    main = (d / "main.tex").read_text()
-    out = {"main.tex": main, **{f"sections/{m}.tex": (d / "sections" / f"{m}.tex").read_text()
-                                for m in re.findall(r"\\input\{sections/([^}]+)\}", main)}}
+    out = {}
+    for doc in config.documents(paper, _CFG):
+        text = (d / doc).read_text()
+        out[doc] = text
+        out.update({f"sections/{m}.tex": (d / "sections" / f"{m}.tex").read_text()
+                    for m in re.findall(r"\\input\{sections/([^}]+)\}", text)})
     return {f: re.sub(r"(?<!\\)%.*", "", t) for f, t in out.items()}
 
 
@@ -91,16 +97,17 @@ def introduction(paper):
                  if re.search(r"\\section\{Introduction\}", f.read_text())), "")
 
 
-def built(paper):
-    """The paper's build log, from one tectonic build into a temporary folder (seconds)."""
-    if paper not in _logs:
+def built(paper, doc="main.tex"):
+    """The build log of one of the paper's documents (main.tex, or its supplement), from one tectonic
+    build into a temporary folder (seconds)."""
+    if (paper, doc) not in _logs:
         if not TECTONIC.exists():
             pytest.skip("no paper environment here (pixi install -e paper)")
         out = Path(tempfile.mkdtemp())
-        subprocess.run([str(TECTONIC), "--keep-logs", "--outdir", str(out), str(ROOT / config.paper_dir(paper, _CFG) / "main.tex")],
+        subprocess.run([str(TECTONIC), "--keep-logs", "--outdir", str(out), str(ROOT / config.paper_dir(paper, _CFG) / doc)],
                        check=True, capture_output=True)
-        _logs[paper] = (out / "main.log").read_text(errors="replace")
-    return _logs[paper]
+        _logs[paper, doc] = (out / (Path(doc).stem + ".log")).read_text(errors="replace")
+    return _logs[paper, doc]
 
 
 def referred(texts):
@@ -150,6 +157,38 @@ def test_every_appendix_is_reached_from_the_main_text(paper):
     body = referred(t for f, t in fs.items() if "appendix" not in f)
     lost = [f for f, t in fs.items() if "appendix" in f and not set(re.findall(r"\\label\{([^}]*)\}", t)) & body]
     assert not lost, f"{paper}: appendices the main text never points into: {lost}"
+
+
+# --- the supplement: kit.toml [papers.X] supplement = "supplement.tex" (studykit.xref) ----------------
+
+@pytest.mark.parametrize("paper", _SUPP, **_ids)
+def test_every_cross_reference_resolves(paper):
+    """Each \\suppref and \\extref names a label the other document writes, and has a known noun, so no
+    reference prints "??" or stops the build."""
+    from studykit import xref
+    bad = xref.unresolved(paper, _CFG)
+    assert not bad, f"{paper}:\n  " + "\n  ".join(bad)
+
+
+@pytest.mark.parametrize("paper", _SUPP, **_ids)
+def test_xref_files_are_current(paper):
+    """xref-main.tex and xref-supplement.tex hold the numbers both documents' builds give (run `python -m studykit xref`)."""
+    from studykit import xref
+    if not TECTONIC.exists():
+        pytest.skip("no paper environment here (pixi install -e paper)")
+    new = xref.current(paper, TECTONIC, _CFG)
+    d = ROOT / config.paper_dir(paper, _CFG)
+    stale = [xref.filename(k) for k, v in new.items() if not (d / xref.filename(k)).exists() or (d / xref.filename(k)).read_text() != v]
+    assert not stale, f"{paper}: {stale} do not match the build: run `python -m studykit xref {paper}`"
+
+
+@pytest.mark.parametrize("paper", _SUPP, **_ids)
+def test_supplement_is_numbered_in_order_of_first_mention(paper):
+    """The supplement prints its tables, and separately its figures, in the order the main text first mentions
+    them with \\suppref, and every one of them is mentioned there."""
+    from studykit import xref
+    bad = xref.order_problems(paper, _CFG)
+    assert not bad, f"{paper}:\n  " + "\n  ".join(bad)
 
 
 # --- figures ---------------------------------------------------------------------------
@@ -265,7 +304,8 @@ def paper_tex(paper):
         for name in re.findall(r"\\(?:input|include)\{([^}#]+)\}", out[rel]):
             if name not in out:
                 visit(name)
-    visit("main.tex")
+    for doc in config.documents(paper, _CFG):
+        visit(doc)
     return out
 
 
@@ -327,7 +367,7 @@ def test_purpose_plan_covers_the_paper(paper):
     assert f.is_file(), (f"{paper}: the purpose plan {name} does not exist. `python -m studykit purpose {paper}` prints a "
                          f"skeleton to fill in; to leave this paper unchecked set kit.toml [papers.{paper}] purpose = false")
     try:
-        secs = purpose.sections(purpose.manuscript(ROOT / config.paper_dir(paper, _CFG)))
+        secs = purpose.sections(purpose.manuscript(ROOT / config.paper_dir(paper, _CFG), config.supplement(paper, _CFG)))
     except Exception as e:
         pytest.fail(f"{paper}: the manuscript cannot be read for the purpose check: {type(e).__name__}: {e}", pytrace=False)
     bad = purpose.problems(f.read_text(), secs)
@@ -336,9 +376,7 @@ def test_purpose_plan_covers_the_paper(paper):
 
 # --- build and venue -------------------------------------------------------------------
 
-@pytest.mark.parametrize("paper", PAPERS, **_ids)
-def test_build_is_clean(paper):
-    log = built(paper)
+def _clean_log(paper, log):
     bad = re.findall(r"LaTeX Warning: (?:Reference|Citation) `[^']+' (?:on page \d+ )?undefined[^\n]*"
                      r"|LaTeX Warning: Label `[^']+' multiply defined", log)
     assert not bad, f"{paper}: " + "; ".join(sorted(set(bad)))
@@ -346,6 +384,17 @@ def test_build_is_clean(paper):
     over = [(float(w), where) for w, where in re.findall(r"Overfull \\hbox \(([\d.]+)pt too wide\) (in [^\n]*)", log)
             if float(w) > limit]
     assert not over, f"{paper}: lines into the margin: " + "; ".join(f"{w:.1f} pt {where}" for w, where in over)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_build_is_clean(paper):
+    _clean_log(paper, built(paper))
+
+
+@pytest.mark.parametrize("paper", _SUPP, **_ids)
+def test_supplement_build_is_clean(paper):
+    """The supplement builds alone, with no undefined reference and no line into the margin."""
+    _clean_log(paper, built(paper, config.supplement(paper, _CFG)))
 
 
 @pytest.mark.parametrize("paper", PAPERS, **_ids)
@@ -382,8 +431,9 @@ def test_abbreviations_spelled_out_at_first_use(paper):
 def test_units_joined_by_a_thin_space(paper):
     """511\\,keV, not 511 keV or 511keV: the thin space keeps a number and its unit on one line."""
     bad = []
-    body = (ROOT / config.paper_dir(paper, _CFG) / "main.tex").read_text().split("\\begin{document}")[-1]
-    for name, tex in [("main.tex", body), *((f.name, f.read_text()) for f in sorted((ROOT / config.paper_dir(paper, _CFG) / "sections").glob("*.tex")))]:
+    d = ROOT / config.paper_dir(paper, _CFG)
+    docs = [(n, (d / n).read_text().split("\\begin{document}")[-1]) for n in config.documents(paper, _CFG)]
+    for name, tex in [*docs, *((f.name, f.read_text()) for f in sorted((d / "sections").glob("*.tex")))]:
         for i, line in enumerate(tex.split("\n"), 1):
             line = re.sub(r"(?<!\\)%.*", "", line)
             line = re.sub(r"\\(?:fact|cite[a-z]*|claim\*?|ref|label)\*?\{[^}]*\}", "0", line)   # names, not numbers
@@ -406,7 +456,8 @@ def test_no_em_dash_in_prose(paper):
 @pytest.mark.parametrize("paper", PAPERS, **_ids)
 def test_one_line_per_paragraph(paper):
     """Each prose paragraph of sections/*.tex is one line, as Overleaf writes it: reflow would change nothing."""
-    paths = sorted((ROOT / config.paper_dir(paper, _CFG) / "sections").glob("*.tex"))
+    d = ROOT / config.paper_dir(paper, _CFG)
+    paths = sorted((d / "sections").glob("*.tex"))
     hits = register.reflow_changes(paths, ROOT)
     assert not hits, f"{paper}: paragraphs over several lines; run `python -m studykit reflow`:\n" + _listed(hits)
 
@@ -567,7 +618,8 @@ def _broken(name):
 def _manuscript(paper):
     """main.tex and its sections, each \\fact replaced by its value when the paper has facts, squashed."""
     d = ROOT / config.paper_dir(paper, _CFG)
-    text = "\n".join([(d / "main.tex").read_text(), *(f.read_text() for f in sorted((d / "sections").glob("*.tex")))])
+    text = "\n".join([*((d / n).read_text() for n in config.documents(paper, _CFG)),
+                      *(f.read_text() for f in sorted((d / "sections").glob("*.tex")))])
     if "facts" in _CFG["papers"][paper]:
         from studykit import sources as S
         text = S.expand(text, S.facts(paper))
