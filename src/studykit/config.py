@@ -31,6 +31,9 @@
     [snapshots]                           # optional; frozen copies of other repositories' code (studykit.snapshot)
     folders = ["code/slab_g4", "code/gate"]   # each must match its .snapshot.json; default: none
 
+    [overleaf]                            # optional (studykit.edits)
+    own = ["name or email"]               # authors on Overleaf counted as the repository's own; default: git config user.name and user.email
+
     [rules]
     copy = "report/writing-rules.md"      # where `python -m studykit rules` puts the core rules
     agent = "CLAUDE.md"                   # optional: the file whose marked part holds the kit's shared agent

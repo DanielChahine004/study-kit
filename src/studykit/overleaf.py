@@ -10,8 +10,11 @@ markup, and nothing in Overleaf has to know about it.
     python -m studykit.overleaf pull [paper]             Overleaf's edits into the marked-up paper
     python -m studykit.overleaf pull [paper] --accept    the same, taking their text where it
                                                               changed a number or a citation
+    python -m studykit.overleaf edits [paper]            report/edits-<paper>.json: who else wrote which sentences
     python -m studykit.overleaf init <project-id> [paper]  once: add the Overleaf remote and make the
                                                               first (adopting) push
+
+pull ends by writing report/edits-<paper>.json (studykit.edits), committed with the pull.
 
 push adds one commit on top of Overleaf's last, naming the repository commit it was made
 from ("Repository-Commit: <sha>"), and refuses while Overleaf holds edits not yet pulled.
@@ -382,6 +385,8 @@ def pull(paper, rem=None, root=ROOT, accept=False):
     if pushed is None:
         raise SystemExit(f"{rem} holds nothing this repository pushed: nothing to pull from")
     if tip == pushed or synced(root).get(paper) == tip:
+        from studykit import edits
+        edits.write(paper, rem, root)
         print(f"{paper}: nothing new on {rem}")
         return 0
     if plain_tree(made, paper, root) != out("rev-parse", f"{pushed}^{{tree}}", root=root):
@@ -438,15 +443,17 @@ def pull(paper, rem=None, root=ROOT, accept=False):
     sync[paper] = tip
     (root / SYNC).parent.mkdir(parents=True, exist_ok=True)
     (root / SYNC).write_text(json.dumps(sync, indent=1, sort_keys=True) + "\n")
+    from studykit import edits
+    edits_file = edits.write(paper, rem, root) and edits.FILE.format(paper=paper)
     for x in gone:
         print(f"note: deleted in Overleaf with the passage around it: {x}")
     for x in lost:
         print(f"accepted as written: {x}")
     if conflicts:
         print("\n".join(conflicts))
-        print(f"Resolve, then commit {P(paper)}/ and {SYNC}.")
+        print(f"Resolve, then commit {P(paper)}/, {SYNC} and {edits_file}.")
         return 1
-    paths = [f"{P(paper)}/{p}" for p in plan] + [SYNC]
+    paths = [f"{P(paper)}/{p}" for p in plan] + [SYNC, edits_file]
     git("add", "-A", "--", *paths, root=root)
     git("commit", "-q", "-m", f"Pull {paper} edits from Overleaf ({tip[:7]})", "--", *paths, root=root)
     print(f"{paper}: pulled {len(plan)} file(s) from {rem}, committed")
@@ -477,7 +484,7 @@ def init(project_id, paper=None, url=None, root=ROOT, rem=None):
 
 def main(argv):
     args = [a for a in argv if not a.startswith("-")]
-    if not args or args[0] not in ("push", "pull", "init"):
+    if not args or args[0] not in ("push", "pull", "init", "edits"):
         print(__doc__)
         return 2
     if args[0] == "init":
@@ -486,6 +493,9 @@ def main(argv):
             return 2
         return init(args[1], args[2] if len(args) > 2 else None)
     paper = args[1] if len(args) > 1 else next(iter(PAPERS))
+    if args[0] == "edits":
+        from studykit import edits
+        return edits.main([paper])
     if args[0] == "push":
         return push(paper, adopt="--adopt" in argv)
     return pull(paper, accept="--accept" in argv)

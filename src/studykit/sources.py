@@ -212,6 +212,29 @@ def paragraphs(text):
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\\$(])")
 
 
+def boilerplate(para):
+    """A paragraph of preamble, table or float code, not prose."""
+    return para.startswith("\\") and not re.search(r"[a-z]{3,} [a-z]{3,} [a-z]{3,}", para)
+
+
+def sentence_units(text):
+    """(line, sentence) for each sentence of the prose in text, as `uses` and `unclaimed` split it;
+    a boilerplate paragraph gives one unit per line."""
+    res = []
+    for start, lines in paragraphs(text):
+        para = " ".join(lines)
+        if boilerplate(para):
+            res += [(start + k, l) for k, l in enumerate(lines)]
+            continue
+        begins = [len(" ".join(lines[:k])) + (1 if k else 0) for k in range(len(lines))]
+        pos = 0
+        for s in SENTENCE_END.split(para):
+            i = para.find(s, pos)
+            pos = i + len(s)
+            res.append((start + max(k for k, b in enumerate(begins) if b <= i), s))
+    return res
+
+
 def uses(paper) -> list[Use]:
     found = []
     for f in files(paper):
@@ -458,7 +481,7 @@ def unsourced(paper):
     for f in files(paper):
         for start, lines in paragraphs(f.read_text()):
             para = " ".join(lines)
-            if para.startswith("\\") and not re.search(r"[a-z]{3,} [a-z]{3,} [a-z]{3,}", para):
+            if boilerplate(para):
                 continue    # preamble and float boilerplate, not prose
             for s in SENTENCE_END.split(para):
                 if re.search(r"\\(fact|claim|cite)", s) or not numbers(s):

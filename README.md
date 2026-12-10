@@ -22,6 +22,13 @@ repositories and the thesis hold the same rules and checks:
   `\claim` against the paperstore's annotations;
 - **Overleaf sync** (`studykit.overleaf`): the paper goes to Overleaf without
   its markup and comes back with it;
+- **edits by others** (`studykit.edits`): `pull` ends by writing `report/edits-<paper>.json`, which
+  lists the sentences that an author who is not the repository's own added or changed on Overleaf (one
+  entry per sentence, the latest such author), and whether each still stands word for word in the paper
+  (`intact`, with its file and line). Own authors are `[overleaf] own = ["name or email", ...]` in
+  `kit.toml`; unset, they are `git config user.name` and `user.email`, and the commits `push` makes are
+  always own. `python -m studykit edits [paper]` writes the file from the branch as last fetched;
+  it fails if the paper has no Overleaf remote. The paperstore viewer reads the file;
 - **references** (`studykit.references`): a writeup's `references.bib` generated from
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
   invented reference cannot enter it and a DOI that names another paper fails on its key;
