@@ -29,6 +29,9 @@ editing the kit.
             nothing the paper rests on is imported, missing or blocked
 - machine paths: no tracked file names a home directory or machine path; relax with
             `[checks] machine_paths_allow` / `machine_paths_exclude` in kit.toml
+- ai disclosure: each paper's AI-tools paragraph names every model family with at least 10% of the repository's
+            co-authored commits, and "mainly X" names the family with over 50%; relax with `[checks] ai_disclosure = false`,
+            `[disclosure] humans` / `share` in kit.toml
 - snapshots: each folder in `[snapshots] folders` still matches its .snapshot.json stamp
 - fresh clone: marked `slow`: the last commit, cloned clean with an empty HOME, passes the fast tests
             (command in `[fresh_clone] command`)
@@ -44,7 +47,7 @@ from pathlib import Path
 
 import pytest
 
-from studykit import __version__, config, fresh, purpose, reflow, register, rules, snapshot
+from studykit import __version__, config, disclosure, fresh, purpose, reflow, register, rules, snapshot
 
 _CFG = config.load()
 ROOT = _CFG["root"]
@@ -670,6 +673,23 @@ def test_no_machine_paths():
     assert not hits, ("tracked files name a machine path:\n" + "\n".join(f"  {h}" for h in hits)
                       + "\nUse a path relative to the repository, an argument or a kit.toml setting, "
                         "or allow the file in kit.toml [checks] machine_paths_allow = [\"<glob>\"].")
+
+
+# --- AI disclosure ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("paper", [p for p in PAPERS if _CFG["checks"]["ai_disclosure"]], **_ids)
+def test_ai_disclosure_matches_the_history(paper):
+    """The paragraph that discloses AI use names the model families the git history shows (rules in studykit.disclosure).
+    A history that cannot be read in full skips the test, with the reason."""
+    why = disclosure.unreadable(ROOT)
+    if why:
+        pytest.skip(f"AI disclosure not checked: {why}")
+    d = _CFG["disclosure"]
+    fams, total = disclosure.families(ROOT, d["humans"])
+    para = disclosure.disclosure_paragraph("\n\n".join(tex_files(paper).values()))
+    bad = disclosure.problems(para, fams, total, d["share"])
+    assert not bad, (f"{paper}: the AI-tools paragraph does not match the repository history:\n  " + "\n  ".join(bad)
+                     + "\nName the models in the paragraph, or list people in kit.toml [disclosure] humans.")
 
 
 # --- a fresh clone ---------------------------------------------------------------------------

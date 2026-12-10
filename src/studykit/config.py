@@ -17,8 +17,13 @@
     figure_look = true                    # save() checks dark ink, distinct series, no rainbow map, bars from zero, labelled axes
     purpose_plan = true                   # every paper has a purpose plan (W5, W6); [papers.X] purpose = false exempts one
     panel_labels_allow = []               # figure labels or file stems whose caption need not name every panel
+    ai_disclosure = true                  # each paper's AI-tools paragraph names the model families the git history shows
     machine_paths_allow = []              # globs of tracked files allowed to hold a machine path
     machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # globs the scan skips
+
+    [disclosure]                          # optional (studykit.disclosure); these are the defaults
+    humans = []                           # Co-Authored-By names that are people, left out of the count
+    share = 0.10                          # a family with at least this share of the co-authored commits must be named
 
     [release]                             # optional; the checks run with `pytest -m release`
     study = "study"                       # a module with ALWAYS and status(): a list of rows, each a dict
@@ -44,7 +49,7 @@ The root is the nearest directory at or above the working directory that holds k
 import tomllib
 from pathlib import Path
 
-DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "figure_look": True, "purpose_plan": True, "panel_labels_allow": [],
+DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "figure_look": True, "purpose_plan": True, "ai_disclosure": True, "panel_labels_allow": [],
             "machine_paths_allow": [],
             "machine_paths_exclude": ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]}
 
@@ -63,6 +68,7 @@ def load(start=None):
     cfg = tomllib.loads(f.read_text()) if f.exists() else {}
     cfg.setdefault("papers", {})
     cfg["checks"] = {**DEFAULTS, **cfg.get("checks", {})}
+    cfg["disclosure"] = {"humans": [], "share": 0.10, **cfg.get("disclosure", {})}
     cfg.setdefault("rules", {}).setdefault("copy", "report/writing-rules.md")
     cfg["root"] = r
     return cfg

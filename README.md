@@ -232,6 +232,13 @@ kit as it is. `pixi run kit-update` does the same by hand, and every test run's
 header says which version it tested against.
 A repository relaxes a check in `kit.toml`, never by editing the kit.
 
+## AI disclosure check
+
+`test_ai_disclosure_matches_the_history` compares each paper's AI-tools paragraph (the paragraph with "language model"
+or "AI tool") with the `Co-Authored-By:` names in the repository's git history: every model family (version number
+dropped) with at least 10% of the co-authored commits must be named, and "mainly X" must be the family with over 50%.
+Set `[disclosure] humans` and `share` in `kit.toml`; a shallow clone or a missing git history skips the test with the reason.
+
 ## Releasing
 
 Run the kit's own tests first: from a repository with an environment with pytest, e.g.
