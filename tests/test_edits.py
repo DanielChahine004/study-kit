@@ -198,6 +198,7 @@ def test_push_that_rewords_the_others_sentence_is_refused(study, capsys):
     msg = capsys.readouterr().out + str(stop.value.code)
     assert "Sam Supervisor" in msg and "The crystal was clear and thick." in msg
     assert "--changes-others" in msg
+    assert "paper/main.tex:5" in msg, "the nearest current text"
     assert sh(ol, "rev-parse", "main") == before, "nothing sent"
 
 

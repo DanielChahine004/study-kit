@@ -236,7 +236,7 @@ def reworded(paper, rem, root, rev="HEAD"):
     mk = markup_at(rev, paper, root)
     head = sentences_of({p: blob(sha, root).decode() for p, (_, sha) in files(f"{rev}:{P(paper)}", root).items()
                          if p.endswith(".tex") and p not in LEFT_OUT}, mk)
-    flat = [(k, h[0]) for k, hs in head.items() for h in hs]
+    flat = [(k, h) for k, hs in head.items() for h in hs]
 
     def nearest(e):
         best = max(flat, key=lambda kh: difflib.SequenceMatcher(None, kh[0], e.key).ratio(), default=None)
