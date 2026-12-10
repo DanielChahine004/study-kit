@@ -163,3 +163,56 @@ def test_no_overleaf_remote_is_an_error(study):
     sh(repo, "remote", "remove", "overleaf")
     with pytest.raises(SystemExit, match="no remote overleaf"):
         E.write("paper", "overleaf", repo)
+
+
+# --- push stops before rewording a sentence another person wrote ---------------------------
+
+def reworded_study(study):
+    """The supervisor changed 'thin' to 'thick'; pulled; then an own commit rewords that sentence."""
+    repo, ol, _ = study
+    supervisor(study, lambda t: t.replace("clear and thin", "clear and thick"))
+    assert O.pull("paper", "overleaf", repo) == 0
+    f = repo / "paper" / "main.tex"
+    f.write_text(f.read_text().replace("clear and thick", "clear and heavy"))
+    sh(repo, "commit", "-qam", "Own rewording")
+    return repo, ol
+
+
+def test_push_with_the_others_sentence_unchanged_goes_through(study, capsys):
+    repo, ol, _ = study
+    supervisor(study, lambda t: t.replace("clear and thin", "clear and thick"))
+    O.pull("paper", "overleaf", repo)
+    f = repo / "paper" / "main.tex"
+    f.write_text(f.read_text().replace("Another paragraph", "A second paragraph"))
+    sh(repo, "commit", "-qam", "Own edit elsewhere")
+    assert O.push("paper", "overleaf", repo) == 0
+    assert "A second paragraph" in sh(repo, "show", "overleaf/main:main.tex")
+
+
+def test_push_that_rewords_the_others_sentence_is_refused(study, capsys):
+    repo, ol = reworded_study(study)
+    before = sh(ol, "rev-parse", "main")
+    with pytest.raises(SystemExit) as stop:
+        O.push("paper", "overleaf", repo)
+    assert stop.value.code not in (0, None)
+    msg = capsys.readouterr().out + str(stop.value.code)
+    assert "Sam Supervisor" in msg and "The crystal was clear and thick." in msg
+    assert "--changes-others" in msg
+    assert sh(ol, "rev-parse", "main") == before, "nothing sent"
+
+
+def test_the_flag_sends_the_push_and_prints_the_count(study, capsys):
+    repo, ol = reworded_study(study)
+    assert O.push("paper", "overleaf", repo, changes_others=True) == 0
+    assert "overrode 1 sentence(s) by others" in capsys.readouterr().out
+    assert "clear and heavy" in sh(ol, "show", "main:main.tex")
+
+
+def test_an_own_only_history_pushes_as_before(study, capsys):
+    repo, ol, _ = study
+    f = repo / "paper" / "main.tex"
+    f.write_text(f.read_text().replace("clear and thin", "clear and heavy"))
+    sh(repo, "commit", "-qam", "Own rewording")
+    assert O.push("paper", "overleaf", repo) == 0
+    assert "overrode" not in capsys.readouterr().out
+    assert "clear and heavy" in sh(ol, "show", "main:main.tex")

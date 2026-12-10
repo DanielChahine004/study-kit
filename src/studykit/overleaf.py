@@ -7,6 +7,8 @@ printed as its number, each \claim{Key/id} as \citep{Key} (\cite without natbib)
 markup, and nothing in Overleaf has to know about it.
 
     python -m studykit.overleaf push [paper]             HEAD's paper, plain, onto Overleaf
+    python -m studykit.overleaf push [paper] --changes-others  the same, although it rewords sentences
+                                                              others wrote on Overleaf (push lists them and stops otherwise)
     python -m studykit.overleaf pull [paper]             Overleaf's edits into the marked-up paper
     python -m studykit.overleaf pull [paper] --accept    the same, taking their text where it
                                                               changed a number or a citation
@@ -338,7 +340,7 @@ def synced(root=ROOT, rev=None):
     return json.loads(raw) if raw else {}
 
 
-def push(paper, rem=None, root=ROOT, adopt=False):
+def push(paper, rem=None, root=ROOT, adopt=False, changes_others=False):
     rem = rem or remote(paper)
     git("fetch", "-q", rem, root=root)
     tip = out("rev-parse", f"{rem}/main", root=root)
@@ -355,6 +357,17 @@ def push(paper, rem=None, root=ROOT, adopt=False):
     if tree == out("rev-parse", f"{tip}^{{tree}}", root=root):
         print(f"{paper}: {rem} already has it")
         return 0
+    from studykit import edits
+    lost = edits.reworded(paper, rem, root, head)
+    if lost and not changes_others:
+        lines = [f"{paper}: this push would change {len(lost)} sentence(s) written by others on {rem}; nothing was sent:"]
+        for e, near in lost:
+            where = f"nearest current text {P(paper)}/{near[0]}:{near[1]}" if near else "no nearby current text"
+            lines.append(f"  {e.by}, {e.date}: {e.sentence}  [{where}]")
+        lines.append(f"Send it anyway with: python -m studykit.overleaf push {paper} --changes-others")
+        raise SystemExit("\n".join(lines))
+    if lost:
+        print(f"{paper}: --changes-others: overrode {len(lost)} sentence(s) by others")
     msg = f"{out('log', '-1', '--format=%s', head, root=root)}\n\n{TRAILER}: {head}\n"
     commit = out("commit-tree", tree, "-p", tip, "-m", msg, root=root)
     git("push", "-q", rem, f"{commit}:refs/heads/main", root=root)
@@ -497,7 +510,7 @@ def main(argv):
         from studykit import edits
         return edits.main([paper])
     if args[0] == "push":
-        return push(paper, adopt="--adopt" in argv)
+        return push(paper, adopt="--adopt" in argv, changes_others="--changes-others" in argv)
     return pull(paper, accept="--accept" in argv)
 
 

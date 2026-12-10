@@ -28,7 +28,10 @@ repositories and the thesis hold the same rules and checks:
   (`intact`, with its file and line). Own authors are `[overleaf] own = ["name or email", ...]` in
   `kit.toml`; unset, they are `git config user.name` and `user.email`, and the commits `push` makes are
   always own. `python -m studykit edits [paper]` writes the file from the branch as last fetched;
-  it fails if the paper has no Overleaf remote. The paperstore viewer reads the file;
+  it fails if the paper has no Overleaf remote. The paperstore viewer reads the file. `push` first checks
+  the text it would send against those sentences: if it would reword one, it lists each (author, date, sentence,
+  nearest current text), sends nothing and exits non-zero; `push <paper> --changes-others` sends it anyway
+  and prints how many such sentences it overrode (no other switch turns the check off);
 - **references** (`studykit.references`): a writeup's `references.bib` generated from
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
   invented reference cannot enter it and a DOI that names another paper fails on its key;

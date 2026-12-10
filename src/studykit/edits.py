@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 from studykit import config
-from studykit.overleaf import LEFT_OUT, NATBIB, PAPERS, ROOT, TRAILER, Markup, P, blob, git, remote
+from studykit.overleaf import LEFT_OUT, NATBIB, PAPERS, ROOT, TRAILER, Markup, P, blob, files, git, markup_at, remote
 from studykit.sources import sentence_units
 
 FILE = "report/edits-{paper}.json"
@@ -214,6 +214,36 @@ def current_sentences(paper, root):
         for line, s in sentence_units(f.read_text()):
             found.setdefault(key(mk.flatten(s)[0]), []).append((rel, line, s))
     return found
+
+
+def sentences_of(texts, mk):
+    """{key: [(file, line, marked sentence)]} of {file: text}, each sentence as the journal build prints it."""
+    found = {}
+    for rel, text in sorted(texts.items()):
+        for line, s in sentence_units(text):
+            found.setdefault(key(mk.flatten(s)[0]), []).append((rel, line, s))
+    return found
+
+
+def reworded(paper, rem, root, rev="HEAD"):
+    """The edits by others that stand on the Overleaf branch as last fetched and that the paper at `rev`
+    (what a push would send) no longer holds word for word: [(entry, nearest sentence at rev or None)].
+    Reads the same history as `build` and matches with the same `key` as `intact`."""
+    own = own_identities(root)
+    _, entries = find_edits(paper, rem, root, own)
+    tip = sentences_of({p: blob(sha, root).decode() for p, sha in tex_files(f"{rem}/main", paper, root).items()},
+                       Markup("", False))
+    mk = markup_at(rev, paper, root)
+    head = sentences_of({p: blob(sha, root).decode() for p, (_, sha) in files(f"{rev}:{P(paper)}", root).items()
+                         if p.endswith(".tex") and p not in LEFT_OUT}, mk)
+    flat = [(k, h[0]) for k, hs in head.items() for h in hs]
+
+    def nearest(e):
+        best = max(flat, key=lambda kh: difflib.SequenceMatcher(None, kh[0], e.key).ratio(), default=None)
+        if best and difflib.SequenceMatcher(None, best[0], e.key).ratio() >= 0.5:
+            return best[1]
+        return None
+    return [(e, nearest(e)) for e in entries if e.key in tip and e.key not in head]
 
 
 def build(paper, rem, root):
