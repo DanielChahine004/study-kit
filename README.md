@@ -274,3 +274,15 @@ not check. It is read-only and starts no simulations. Run it before a headline c
 `args = {repo, paper, data, claims: [{id, text, where}]}`; the lead checks the returned evidence before any paper
 text changes. The kit's tests check that printed numbers match their sources; this workflow checks whether the
 wording is supported.
+
+## Purpose review (multi-agent workflow)
+
+`workflows/purpose-review.js` judges by reading what the purpose-plan test cannot: whether each sentence serves its
+paragraph's point, each paragraph its section's job, each section the paper's claim, and whether the claim says no
+more than the results show. One agent maps the paper's sections to the plan; one reviews the claim, abstract and
+conclusion; one reviews each prose section (at most six); one verifier then opens every finding and marks it
+confirmed, confirmed with a corrected wording, rejected or could not check. Findings are of five kinds: `cut`, `move`,
+`weak-link`, `claim` and `plan-stale`. It is read-only. Run it before a draft goes to co-authors or a journal, once
+per version of the paper, one paper per run, with `args = {repo, paper, plan?, keep?}` (`keep` names text the
+reviewers must not reword, such as a co-author's sentences). The lead checks each verdict, asks the author before a
+claim changes, and runs the paper claim check on any changed claim.

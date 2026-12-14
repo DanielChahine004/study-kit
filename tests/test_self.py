@@ -880,8 +880,12 @@ def test_every_unshortened_rule_reads_as_released():
     assert not changed, f"rule text changed since v1.10.0: {changed}"
 
 
-def test_the_workflow_names_only_groups_of_the_rules():
-    js = (KIT / "workflows" / "paper-claim-check.js").read_text()
+WORKFLOWS = sorted((KIT / "workflows").glob("*.js"))
+
+
+@pytest.mark.parametrize("wf", WORKFLOWS, ids=lambda p: p.stem)
+def test_the_workflow_names_only_groups_of_the_rules(wf):
+    js = wf.read_text()
     m = re.search(r"const GROUPS = \{(.*?)\}", js, re.S)
     assert m, "no GROUPS literal in the workflow"
     names = set(re.findall(r":\s*'([^']+)'", m.group(1)))
@@ -902,12 +906,13 @@ def test_rules_group_prints_one_group_and_refuses_an_unknown_name(capsys):
     assert "Evidence and numbers: E1, " in capsys.readouterr().out
 
 
-def test_the_workflow_parses(tmp_path):
+@pytest.mark.parametrize("wf", WORKFLOWS, ids=lambda p: p.stem)
+def test_the_workflow_parses(tmp_path, wf):
     import shutil
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    js = (KIT / "workflows" / "paper-claim-check.js").read_text().replace("export const meta", "const meta", 1)
+    js = wf.read_text().replace("export const meta", "const meta", 1)
     f = tmp_path / "wrapped.js"
     f.write_text("(async () => {\n" + js + "\n})\n")
     r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
