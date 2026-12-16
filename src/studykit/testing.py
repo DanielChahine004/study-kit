@@ -12,7 +12,10 @@ editing the kit.
 - figures:  vector PDF, the papers' faces, drawn at the width it prints at
 - build:    no undefined or doubled reference, no line into the margin; venue limits
 - prose:    abbreviations spelled out at first use (S1), units joined by a thin space, no em-dash (R10),
-            one line per paragraph (reflow changes nothing)
+            one line per paragraph (reflow changes nothing), no sentence opening with a bare pronoun (R14;
+            exempt a phrase with `[checks] pronoun_opening_ok`)
+- others' edits: in report/edits-<paper>.json, no intact sentence holds a joined word ("whiledepth") or a
+            three-digit decade ("199s")
 - latex:    \\ref tied to its noun by ~, \\caption below a tabularx, \\label{sec:...} under every \\section
 - structure: floats before the references, every figure and table referred to, every appendix reached
 - rules:    the repository's copy of the core writing rules is the kit's, and so is the marked part of
@@ -39,6 +42,7 @@ editing the kit.
             (command in `[fresh_clone] command`)
 """
 import fnmatch
+import json
 import importlib
 import os
 import re
@@ -49,7 +53,7 @@ from pathlib import Path
 
 import pytest
 
-from studykit import __version__, config, disclosure, fresh, purpose, reflow, register, rules, snapshot
+from studykit import __version__, config, disclosure, fresh, purpose, reflow, register, rules, snapshot, wording
 
 _CFG = config.load()
 ROOT = _CFG["root"]
@@ -451,6 +455,27 @@ def test_no_em_dash_in_prose(paper):
     """Writing rule R10: no em-dash (--- or the character) in prose; math, comments, \\url and TikZ are not prose."""
     hits = register.em_dashes(register.body_files(paper, _CFG))
     assert not hits, f"{paper}: em-dashes in prose (R10); use a comma, a full stop or a parenthesis:\n" + _listed(hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_no_sentence_opens_with_a_bare_pronoun(paper):
+    """Writing rule R14: a sentence does not start with It or They, nor with This, These, That or Those
+    followed by a verb; name the thing (rules in studykit.wording)."""
+    hits = wording.pronoun_openers(((f, i, s) for f, i, s, _ in register._sentences(register.body_files(paper, _CFG))),
+                                   _CFG["checks"]["pronoun_opening_ok"])
+    assert not hits, f"{paper}: sentences opening with a bare pronoun (R14); name the noun:\n" + _listed(hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_others_edits_hold_no_joined_word_or_broken_decade(paper):
+    """In the intact sentences of report/edits-<paper>.json: no token that is two words joined ("whiledepth")
+    and no three-digit decade ("199s"); rules in studykit.wording. Needs pyspellchecker."""
+    f = ROOT / "report" / f"edits-{paper}.json"
+    if not f.exists():
+        pytest.skip(f"{f.name} not written: this paper has no Overleaf edits log (python -m studykit edits {paper})")
+    own = "\n".join(register.paper_files(paper, _CFG).values())
+    hits = wording.joined_words(json.loads(f.read_text())["edits"], own)
+    assert not hits, f"{paper}: joined words or broken decades in others' edits:\n" + _listed(hits)
 
 
 @pytest.mark.parametrize("paper", PAPERS, **_ids)

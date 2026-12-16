@@ -395,6 +395,15 @@ from 3.2 to 4.1 %."
 Fix: "Increased scattering comes at the cost of poorer energy
 resolution, the median energy bound rising from 3.2 to 4.1 %."
 
+R14. No sentence opens with a bare pronoun.
+Test: no sentence starts with "It" or "They", and none starts with "This",
+"These", "That" or "Those" followed by a verb; the sentence names the
+thing. A fixed phrase is exempt only if kit.toml lists it.
+Violation: "It costs energy resolution, so the gain holds only where each
+event's light yield is known."
+Fix: "Scattering costs energy resolution, so the gain holds only where each
+event's light yield is known."
+
 S9. Plain, conventional connectives over compressed ones.
 Test: prefer "via several methods, including" to a bare "with ...,
 with ...", "determines" to "sets", "where" to "in which", "detected" to
@@ -620,6 +629,10 @@ The kit's tests (`studykit.testing`, collected by each repository's
 - the build: no undefined reference, no line into the margin, the venue's
   page and abstract limits;
 - R10, the em-dash half: no em-dash in prose;
+- R14: no sentence opens with It, They, or This/These/That/Those and a verb (a list of verbs, in
+  `studykit.wording`);
+- others' Overleaf edits: no intact sentence of `report/edits-<paper>.json` holds two words joined
+  ("whiledepth") or a three-digit decade ("199s");
 - one line per paragraph: `reflow` would change no section file;
 - LaTeX house style: a `\ref` tied to its noun by `~`, a `\caption` below a
   tabularx, a `\label{sec:...}` on the line under each `\section`.

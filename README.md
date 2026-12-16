@@ -225,6 +225,11 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
+## Checks added in 1.20
+
+- `test_no_sentence_opens_with_a_bare_pronoun`: R14, no sentence starts with It or They, or with This, These, That or Those plus a verb; exempt a phrase in `[checks] pronoun_opening_ok`.
+- `test_others_edits_hold_no_joined_word_or_broken_decade`: no intact sentence of `report/edits-<paper>.json` holds two words joined ("whiledepth") or a three-digit decade ("199s"); needs `pyspellchecker`.
+
 ```python
 # tests/test_kit.py
 from studykit.testing import *  # noqa: F401,F403

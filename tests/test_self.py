@@ -867,11 +867,14 @@ def released_rules(tag="v1.10.0"):
     return r.stdout
 
 
+ADDED = {"R14": "1.20.0"}      # rules added after v1.10.0
+
+
 def test_every_rule_sits_in_one_group_and_none_is_lost_or_renumbered():
     ids = [i for g in rules.groups().values() for i in g]
     assert len(ids) == len(set(ids)), "a rule id appears twice"
     assert set(ids) == set(rules.RULE.findall(rules.core())), "a rule sits outside every group"
-    assert set(ids) == set(rule_blocks(released_rules())), "the rule ids differ from v1.10.0"
+    assert set(ids) - set(ADDED) == set(rule_blocks(released_rules())), "the rule ids differ from v1.10.0 plus ADDED"
 
 
 def test_every_unshortened_rule_reads_as_released():
