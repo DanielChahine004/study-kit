@@ -32,6 +32,14 @@ repositories and the thesis hold the same rules and checks:
   the text it would send against those sentences: if it would reword one, it lists each (author, date, sentence,
   nearest current text), sends nothing and exits non-zero; `push <paper> --changes-others` sends it anyway
   and prints how many such sentences it overrode (no other switch turns the check off);
+- **feedback log** (`studykit.feedback`): `pull` appends every change made on Overleaf (a commit without the
+  Repository-Commit trailer, by an author who is not own or whose message starts `Update on Overleaf`) to
+  `report/feedback-<paper>.jsonl`, one entry per changed or deleted sentence (`before`, `after`, author, date,
+  commit, file; `kind` and `note` blank for later sorting). The file is append-only: entries already there are not
+  added again and hand edits survive. `python -m studykit feedback [paper]` writes it from the branch as last
+  fetched. Comments and tracked suggestions go in by hand: `python -m studykit feedback add <paper> --source
+  comment|suggestion --by NAME --on "anchor text" --text "the comment" [--date YYYY-MM-DD]`. The log holds
+  people's names and paper text: keep it in a private repository;
 - **references** (`studykit.references`): a writeup's `references.bib` generated from
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
   invented reference cannot enter it and a DOI that names another paper fails on its key;

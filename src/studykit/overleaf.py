@@ -16,7 +16,8 @@ markup, and nothing in Overleaf has to know about it.
     python -m studykit.overleaf init <project-id> [paper]  once: add the Overleaf remote and make the
                                                               first (adopting) push
 
-pull ends by writing report/edits-<paper>.json (studykit.edits), committed with the pull.
+pull ends by writing report/edits-<paper>.json (studykit.edits) and report/feedback-<paper>.jsonl
+(studykit.feedback), committed with the pull.
 
 push adds one commit on top of Overleaf's last, naming the repository commit it was made
 from ("Repository-Commit: <sha>"), and refuses while Overleaf holds edits not yet pulled.
@@ -400,6 +401,8 @@ def pull(paper, rem=None, root=ROOT, accept=False):
     if tip == pushed or synced(root).get(paper) == tip:
         from studykit import edits
         edits.write(paper, rem, root)
+        from studykit import feedback
+        feedback.write(paper, rem, root)
         print(f"{paper}: nothing new on {rem}")
         return 0
     if plain_tree(made, paper, root) != out("rev-parse", f"{pushed}^{{tree}}", root=root):
@@ -458,15 +461,18 @@ def pull(paper, rem=None, root=ROOT, accept=False):
     (root / SYNC).write_text(json.dumps(sync, indent=1, sort_keys=True) + "\n")
     from studykit import edits
     edits_file = edits.write(paper, rem, root) and edits.FILE.format(paper=paper)
+    from studykit import feedback
+    feedback.write(paper, rem, root)
+    log_file = feedback.FILE.format(paper=paper)
     for x in gone:
         print(f"note: deleted in Overleaf with the passage around it: {x}")
     for x in lost:
         print(f"accepted as written: {x}")
     if conflicts:
         print("\n".join(conflicts))
-        print(f"Resolve, then commit {P(paper)}/, {SYNC} and {edits_file}.")
+        print(f"Resolve, then commit {P(paper)}/, {SYNC}, {edits_file} and {log_file}.")
         return 1
-    paths = [f"{P(paper)}/{p}" for p in plan] + [SYNC, edits_file]
+    paths = [f"{P(paper)}/{p}" for p in plan] + [SYNC, edits_file, log_file]
     git("add", "-A", "--", *paths, root=root)
     git("commit", "-q", "-m", f"Pull {paper} edits from Overleaf ({tip[:7]})", "--", *paths, root=root)
     print(f"{paper}: pulled {len(plan)} file(s) from {rem}, committed")

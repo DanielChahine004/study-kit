@@ -147,7 +147,7 @@ def history(rem, root):
         if chunk.strip():
             h, parents, name, email, date, body = chunk.lstrip("\n").split("\x00", 5)
             commits.append({"hash": h, "parents": parents.split(), "name": name, "email": email,
-                            "date": date, "kit": re.search(rf"^{TRAILER}: [0-9a-f]{{40}}\s*$", body, re.M) is not None})
+                            "date": date, "subject": body.strip().split("\n", 1)[0], "kit": re.search(rf"^{TRAILER}: [0-9a-f]{{40}}\s*$", body, re.M) is not None})
     return commits
 
 
