@@ -227,7 +227,7 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 
 ## Added in 1.24
 
-- `review build <paper>`: the open Overleaf feedback (each sentence holding pending tracked changes, each open comment with an optional draft from `report/review-<paper>.json`) as a one-screen phone page, every item shown on its PDF page with its sentence highlighted. `review apply <paper>` carries out the decisions copied from that page (`report/review-decisions-<paper>.json`): it accepts tracked changes on Overleaf, puts back the old wording of declined ones, applies drafted fixes, posts drafted replies and resolves the threads. Needs the `review` extra (pymupdf). Details in `review.py`. 1.24.1-1.24.2: each change shown as Before and After together (or inline Changes, by a switch), a red line where text that is not in the PDF sits, and highlights that hold across citations.
+- `review build <paper>`: the open Overleaf feedback (each sentence holding pending tracked changes, each open comment with an optional draft from `report/review-<paper>.json`) as a one-screen phone page, every item shown on its PDF page with its sentence highlighted. `review apply <paper>` carries out the decisions copied from that page (`report/review-decisions-<paper>.json`): it accepts tracked changes on Overleaf, puts back the old wording of declined ones, applies drafted fixes, posts drafted replies and resolves the threads. Needs the `review` extra (pymupdf). Details in `review.py`. 1.24.1-1.24.3: each change shown as Before and After together, about six words around each change (inline Changes by a switch, the whole sentence on a tap), a red line where text that is not in the PDF sits, and highlights that hold across citations.
 
 ## Added in 1.23
 
