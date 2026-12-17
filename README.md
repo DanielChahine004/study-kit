@@ -225,6 +225,10 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
+## Added in 1.22
+
+- `python -m studykit feedback comments [paper]`: logs the Overleaf project's comments in `report/feedback-<paper>.jsonl`, read with the user's Overleaf session cookie (kept outside the repo; see `olcomments.py`). With `[overleaf] comments = true` in kit.toml every `pull` runs it. Tracked changes need no reading: Overleaf's git copy holds them applied, so `pull` already logs them as edits.
+
 ## Rules added in 1.21
 
 - Sentence flow, L1-L13, from the user's blind A/B picks of 17 Dec 2026: one finding per sentence, a trend in words with its ends, verbs over noun phrases, percentages over ratios, the finding before the figure, at most two modifiers before a noun, and seven more. The register report lists hits for L2, L6, L9, L10 and L12; none is a test failure.

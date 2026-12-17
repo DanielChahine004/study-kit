@@ -1,20 +1,19 @@
-r"""Overleaf comments and tracked suggestions, read with the user's Overleaf session cookie.
+r"""Overleaf comments, read with the user's Overleaf session cookie.
 
     python -m studykit feedback comments [paper]
 
-Git carries an Overleaf project's text but not its comments or its tracked changes that nobody has
-accepted yet. Overleaf has no public API for them; its editor loads them from three internal JSON
-addresses of the project (undocumented, so they may change):
+Git carries an Overleaf project's text but not its comments. Tracked changes need no reading here: the
+git copy holds the text with every pending tracked change applied (insertions in, deletions out; seen
+17 Dec 2026), so `pull` already logs them sentence by sentence as edits. Overleaf has no public API for
+comments; its editor loads them from internal JSON addresses of the project (undocumented, so they may
+change; shapes as seen 17 Dec 2026):
 
     /project/<id>/threads         {thread id: {"messages": [{"content", "timestamp", "user": {...}}], "resolved": ...}}
-    /project/<id>/ranges          [{"id": doc id, "ranges": {"comments": [{"op": {"c": anchor, "t": thread id}}],
-                                                             "changes": [{"op": {"i" | "d": text}, "metadata": {"user_id", "ts"}}]}}]
-    /project/<id>/changes/users   [{"id", "first_name", "last_name", "email"}]
+    /project/<id>/ranges          [{"id": doc id, "ranges": {"comments": [{"op": {"c": anchor, "t": thread id}}], ...}}]
 
 Each message of each thread becomes one entry of report/feedback-<paper>.jsonl with source "comment"
-(`before` the anchored text, `after` the message); each tracked change one entry with source
-"suggestion" (`before` the deleted text or "", `after` the inserted text or ""). Entries already in
-the log are not added again, so a rerun adds only new messages and changes.
+(`before` the anchored text, "" if its text was deleted, `after` the message). Entries already in the log
+are not added again, so a rerun adds only new messages.
 
 The cookie: the value of the `overleaf_session2` cookie of a signed-in browser (Developer tools ->
 Application -> Cookies -> www.overleaf.com), in the file named by STUDYKIT_OVERLEAF_COOKIE, default
@@ -101,43 +100,36 @@ def _date(t):
     raise SystemExit(f"Overleaf: unexpected timestamp {t!r}")
 
 
-def entries(paper, threads, ranges, users):
-    """Feedback entries from the three replies; raises on a shape it does not know."""
-    if not isinstance(threads, dict) or not isinstance(ranges, list) or not isinstance(users, list):
-        raise SystemExit("Overleaf: threads, ranges or changes/users has an unexpected shape (the addresses may have changed)")
-    who = {u.get("id"): _name(u) for u in users if isinstance(u, dict)}
-    anchor, out = {}, []
+def entries(paper, threads, ranges):
+    """Feedback entries, one per comment message; raises on a shape it does not know."""
+    if not isinstance(threads, dict) or not isinstance(ranges, list):
+        raise SystemExit("Overleaf: threads or ranges has an unexpected shape (the addresses may have changed)")
+    anchor = {}
     for doc in ranges:
-        r = doc.get("ranges") or {}
-        for c in r.get("comments", []):
+        for c in (doc.get("ranges") or {}).get("comments", []):
             anchor[c["op"]["t"]] = c["op"].get("c", "")
-        for ch in r.get("changes", []):
-            op, meta = ch["op"], ch.get("metadata", {})
-            if "i" not in op and "d" not in op:
-                raise SystemExit(f"Overleaf: a tracked change with neither insert nor delete: {op}")
-            out.append(feedback.make(paper, "suggestion", _date(meta.get("ts")), who.get(meta.get("user_id"), meta.get("user_id", "")),
-                                     "", "", op.get("d", ""), op.get("i", "")))
+    out = []
     for tid, t in threads.items():
         for m in t.get("messages", []):
             if "content" not in m:
                 raise SystemExit(f"Overleaf: a comment message without content in thread {tid}")
-            by = _name(m.get("user")) or who.get(m.get("user_id"), m.get("user_id", ""))
+            by = _name(m.get("user")) or m.get("user_id", "")
             out.append(feedback.make(paper, "comment", _date(m.get("timestamp")), by, "", "", anchor.get(tid, ""), m["content"]))
     return out
 
 
 def write(paper, root=ROOT, get=None):
-    """Append the project's new comments and tracked changes to the paper's feedback log; return how many."""
+    """Append the project's new comments to the paper's feedback log; return how many."""
     get = get or (lambda p, h=cookie(): fetch(p, h))
     pid = project_id(paper, root)
-    found = entries(paper, get(f"/project/{pid}/threads"), get(f"/project/{pid}/ranges"), get(f"/project/{pid}/changes/users"))
+    found = entries(paper, get(f"/project/{pid}/threads"), get(f"/project/{pid}/ranges"))
     return feedback.append(root / feedback.FILE.format(paper=paper), found)
 
 
 def main(args):
     paper = next((a for a in args if not a.startswith("-")), next(iter(PAPERS), "paper"))
     n = write(paper)
-    print(f"{paper}: {n} comment and suggestion entr{'y' if n == 1 else 'ies'} added to {feedback.FILE.format(paper=paper)}")
+    print(f"{paper}: {n} comment entr{'y' if n == 1 else 'ies'} added to {feedback.FILE.format(paper=paper)}")
     return 0
 
 

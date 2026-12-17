@@ -41,7 +41,7 @@
 
     [overleaf]                            # optional (studykit.edits)
     own = ["name or email"]               # authors on Overleaf counted as the repository's own; default: git config user.name and user.email
-    comments = false                      # true: each pull also logs the project's comments and tracked changes (studykit.olcomments; needs the Overleaf cookie)
+    comments = false                      # true: each pull also logs the project's comments (studykit.olcomments; needs the Overleaf cookie)
 
     [rules]
     copy = "report/writing-rules.md"      # where `python -m studykit rules` puts the core rules

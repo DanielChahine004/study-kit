@@ -1,7 +1,7 @@
 r"""A permanent log of others' feedback on a paper's Overleaf project.
 
     python -m studykit feedback [paper]
-    python -m studykit feedback comments [paper]    # comments and tracked changes, read from Overleaf (olcomments.py)
+    python -m studykit feedback comments [paper]    # comments, read from Overleaf (olcomments.py)
     python -m studykit feedback add <paper> --source comment|suggestion --by NAME --on "anchor text"
                                     --text "the comment or suggested text" [--date YYYY-MM-DD]
 
@@ -97,7 +97,7 @@ def append(dest, entries):
 
 def write(paper, rem=None, root=ROOT):
     """Append the new Overleaf edits to report/feedback-<paper>.jsonl, and with `[overleaf] comments = true`
-    in kit.toml the project's comments and tracked changes too (studykit.olcomments); return how many."""
+    in kit.toml the project's comments too (studykit.olcomments); return how many."""
     rem = rem or remote(paper)
     try:
         git("rev-parse", "--verify", "-q", f"{rem}/main^{{commit}}", root=root)
