@@ -107,9 +107,13 @@ def write(paper, rem=None, root=ROOT):
     entries = [e for c in edits.history(rem, root) if logged(c, own) for e in commit_entries(paper, c, root)]
     n = append(root / FILE.format(paper=paper), entries)
     from studykit import config
-    if config.load(root).get("overleaf", {}).get("comments"):
+    ol = config.load(root).get("overleaf", {})
+    if ol.get("comments") or ol.get("pending"):
         from studykit import olcomments
-        n += olcomments.write(paper, root)
+        if ol.get("comments"):
+            n += olcomments.write(paper, root)
+        if ol.get("pending"):
+            olcomments.write_pending(paper, rem, root)
     return n
 
 

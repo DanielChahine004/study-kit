@@ -472,7 +472,9 @@ def pull(paper, rem=None, root=ROOT, accept=False):
         print("\n".join(conflicts))
         print(f"Resolve, then commit {P(paper)}/, {SYNC}, {edits_file} and {log_file}.")
         return 1
-    paths = [f"{P(paper)}/{p}" for p in plan] + [SYNC, edits_file, log_file]
+    from studykit import olcomments
+    pend = olcomments.PENDING.format(paper=paper)
+    paths = [f"{P(paper)}/{p}" for p in plan] + [SYNC, edits_file, log_file] + ([pend] if (root / pend).exists() else [])
     git("add", "-A", "--", *paths, root=root)
     git("commit", "-q", "-m", f"Pull {paper} edits from Overleaf ({tip[:7]})", "--", *paths, root=root)
     print(f"{paper}: pulled {len(plan)} file(s) from {rem}, committed")

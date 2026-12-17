@@ -225,6 +225,10 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
+## Added in 1.23
+
+- `[overleaf] pending = true`: each `pull` rewrites `report/pending-<paper>.md`, every sentence holding a tracked change on Overleaf that nobody has accepted or rejected, with who suggested what (`feedback comments <paper> --pending` by hand). The pull already brings these suggestions into the copy, and `push` already refuses to change a sentence another author wrote on Overleaf, so a push cannot lose or silently accept one.
+
 ## Added in 1.22
 
 - `python -m studykit feedback comments [paper]`: logs the Overleaf project's comments in `report/feedback-<paper>.jsonl`, read with the user's Overleaf session cookie (kept outside the repo; see `olcomments.py`). With `[overleaf] comments = true` in kit.toml every `pull` runs it. Tracked changes need no reading: Overleaf's git copy holds them applied, so `pull` already logs them as edits.

@@ -1,6 +1,7 @@
 r"""Overleaf comments, read with the user's Overleaf session cookie.
 
-    python -m studykit feedback comments [paper]
+    python -m studykit feedback comments [paper]             # log the comments
+    python -m studykit feedback comments [paper] --pending   # rewrite report/pending-<paper>.md
 
 Git carries an Overleaf project's text but not its comments. Tracked changes need no reading here: the
 git copy holds the text with every pending tracked change applied (insertions in, deletions out; seen
@@ -21,8 +22,17 @@ Application -> Cookies -> www.overleaf.com), in the file named by STUDYKIT_OVERL
 repository. It expires; an expired cookie, a changed address or an unexpected reply stops the read with
 an error that says which.
 
+Pending suggestions: `pull` applies them to our copy, since the git copy holds them, and `push` already
+refuses to change a sentence another author wrote on Overleaf, so a pending suggestion cannot be lost or
+silently accepted by a push. To show which of those sentences are still pending, `pending` writes
+report/pending-<paper>.md, rewritten at each pull: each sentence that holds a tracked change nobody has
+accepted or rejected, with who suggested what. It also reads
+
+    /project/<id>/changes/users   [{"id", "first_name", "last_name", "email"}]
+    /Project/<id>/doc/<doc id>/download   the document's text, matched to a .tex file of the remote's tip
+
 The project id comes from the URL of the paper's Overleaf git remote. `pull` runs this read after the
-edit log when kit.toml has `[overleaf] comments = true`.
+edit log when kit.toml has `[overleaf] comments = true`, and writes the pending list with `pending = true`.
 """
 import datetime
 import json
@@ -34,7 +44,12 @@ import urllib.request
 from pathlib import Path
 
 from studykit import feedback
-from studykit.overleaf import PAPERS, ROOT, git, remote
+import re
+
+from studykit import edits
+from studykit.overleaf import PAPERS, ROOT, blob, git, remote
+
+PENDING = "report/pending-{paper}.md"
 
 SITE = "https://www.overleaf.com"
 COOKIE_NAME = "overleaf_session2"
@@ -67,9 +82,10 @@ def project_id(paper, root=ROOT):
     return pid
 
 
-def fetch(path, head, opener=urllib.request.urlopen):
-    """The JSON at SITE + path; raises naming the address on a sign-in redirect, an HTTP error or non-JSON."""
-    req = urllib.request.Request(SITE + path, headers={"Cookie": head, "Accept": "application/json",
+def fetch(path, head, opener=urllib.request.urlopen, raw=False):
+    """The JSON at SITE + path (its text with raw=True); raises naming the address on a sign-in redirect,
+    an HTTP error or a reply that is not JSON."""
+    req = urllib.request.Request(SITE + path, headers={"Cookie": head, "Accept": "*/*" if raw else "application/json",
                                                        "User-Agent": "study-kit"})
     try:
         with opener(req, timeout=30) as r:
@@ -79,6 +95,8 @@ def fetch(path, head, opener=urllib.request.urlopen):
         raise SystemExit(f"Overleaf {path}: HTTP {e.code}{hint}")
     if "/login" in final:
         raise SystemExit(f"Overleaf {path}: redirected to the sign-in page; the cookie has expired, replace it in {cookie_file()}")
+    if raw:
+        return body.decode("utf-8")
     try:
         return json.loads(body)
     except json.JSONDecodeError:
@@ -126,8 +144,90 @@ def write(paper, root=ROOT, get=None):
     return feedback.append(root / feedback.FILE.format(paper=paper), found)
 
 
+SENTENCE_END = re.compile(r"(?<=[.?!])\s+(?=[A-Z\\])")
+
+
+def sentence_at(text, p):
+    """The sentence of text that holds position p: within p's line, split where . ? or ! meets a capital."""
+    p = max(0, min(p, len(text)))
+    a = text.rfind("\n", 0, p) + 1
+    b = text.find("\n", p)
+    b = len(text) if b < 0 else b
+    cuts = [a] + [m.end() for m in SENTENCE_END.finditer(text, a, b)] + [b + 1]
+    for lo, hi in zip(cuts, cuts[1:]):
+        if lo <= p < hi:
+            return text[lo:min(hi, b)].strip()
+    return text[a:b].strip()
+
+
+def pending(paper, ranges, users, docs, files):
+    """[(file, sentence, [(by, date, inserted, deleted)])] for every sentence holding a pending tracked change.
+    docs: {doc id: text}; files: {path: text} of the remote's tip. A document with changes that matches no
+    file raises: pull first."""
+    who = {u.get("id"): _name(u) for u in users if isinstance(u, dict)}
+    by_text = {t.rstrip("\n"): f for f, t in files.items()}
+    found = {}
+    for doc in ranges:
+        changes = (doc.get("ranges") or {}).get("changes", [])
+        if not changes:
+            continue
+        text = docs[doc["id"]]
+        f = by_text.get(text.rstrip("\n"))
+        if f is None:
+            raise SystemExit(f"Overleaf document {doc['id']} matches no .tex file of the remote's tip: pull first, then rerun")
+        for ch in sorted(changes, key=lambda c: c["op"]["p"]):
+            op, meta = ch["op"], ch.get("metadata", {})
+            if "i" not in op and "d" not in op:
+                raise SystemExit(f"Overleaf: a tracked change with neither insert nor delete: {op}")
+            s = sentence_at(text, op["p"])
+            found.setdefault((f, s), []).append((who.get(meta.get("user_id"), meta.get("user_id", "")),
+                                                 _date(meta.get("ts")), op.get("i", ""), op.get("d", "")))
+    return [(f, s, v) for (f, s), v in found.items()]
+
+
+def pending_markdown(paper, items):
+    lines = [f"# Pending suggestions: {paper}", "",
+             "Sentences of the Overleaf project that hold a tracked change nobody has accepted or rejected yet. "
+             "Our copy already shows them applied (the git copy holds them), and a push will not change these "
+             "sentences. Rewritten at each pull.", ""]
+    if not items:
+        return "\n".join(lines + ["None.", ""])
+    for f, s, v in items:
+        lines.append(f"- `{f}`: {s}")
+        for by in sorted({x[0] for x in v}):
+            mine = [x for x in v if x[0] == by]
+            ins = " / ".join(x[2] for x in mine if x[2])
+            dels = " / ".join(x[3] for x in mine if x[3])
+            what = "; ".join(w for w in (f"inserts \u201c{ins}\u201d" if ins else "", f"deletes \u201c{dels}\u201d" if dels else "") if w)
+            lines.append(f"  - {by}, {max(x[1] for x in mine)}: {what}")
+    return "\n".join(lines) + "\n"
+
+
+def write_pending(paper, rem=None, root=ROOT, get=None):
+    """Rewrite report/pending-<paper>.md from the live project; return how many sentences it lists."""
+    rem = rem or remote(paper)
+    h = None if get else cookie()
+    get = get or (lambda p, raw=False: fetch(p, h, raw=raw))
+    pid = project_id(paper, root)
+    ranges, users = get(f"/project/{pid}/ranges"), get(f"/project/{pid}/changes/users")
+    if not isinstance(ranges, list) or not isinstance(users, list):
+        raise SystemExit("Overleaf: ranges or changes/users has an unexpected shape (the addresses may have changed)")
+    ids = [d["id"] for d in ranges if (d.get("ranges") or {}).get("changes")]
+    docs = {i: get(f"/Project/{pid}/doc/{i}/download", raw=True) for i in ids}
+    files = {f: blob(b, root).decode() for f, b in edits.tex_files(f"{rem}/main", paper, root).items()} if ids else {}
+    items = pending(paper, ranges, users, docs, files)
+    dest = root / PENDING.format(paper=paper)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(pending_markdown(paper, items), encoding="utf-8")
+    return len(items)
+
+
 def main(args):
     paper = next((a for a in args if not a.startswith("-")), next(iter(PAPERS), "paper"))
+    if "--pending" in args:
+        n = write_pending(paper)
+        print(f"{paper}: {n} sentence(s) with pending suggestions in {PENDING.format(paper=paper)}")
+        return 0
     n = write(paper)
     print(f"{paper}: {n} comment entr{'y' if n == 1 else 'ies'} added to {feedback.FILE.format(paper=paper)}")
     return 0

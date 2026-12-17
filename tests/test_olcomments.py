@@ -80,3 +80,34 @@ def test_the_cookie_file_must_be_private(tmp_path, monkeypatch):
     f.unlink()
     with pytest.raises(SystemExit, match="no Overleaf cookie"):
         olcomments.cookie()
+
+
+def test_sentence_at_finds_the_sentence_holding_a_position():
+    t = "Intro line.\nFirst one here. Second \\cite{x} two. Third.\nNext"
+    assert olcomments.sentence_at(t, 0) == "Intro line."
+    assert olcomments.sentence_at(t, 13) == "First one here."
+    assert olcomments.sentence_at(t, 30) == "Second \\cite{x} two."
+    assert olcomments.sentence_at(t, len(t)) == "Next"
+
+
+def test_pending_groups_changes_by_sentence_and_names_the_file():
+    text = "One sentence here. The bound falls fast.\n"
+    ranges = [{"id": "d1", "ranges": {"changes": [
+        {"op": {"i": "fast", "p": 35}, "metadata": {"user_id": "u1", "ts": "2026-12-17T08:00:00Z"}},
+        {"op": {"d": "slowly", "p": 39}, "metadata": {"user_id": "u1", "ts": "2026-12-16T08:00:00Z"}}]}},
+        {"id": "d2", "ranges": {}}]
+    items = olcomments.pending("p", ranges, USERS_PENDING, {"d1": text}, {"sections/a.tex": text})
+    assert items == [("sections/a.tex", "The bound falls fast.",
+                      [("Ann Lee", "2026-12-17", "fast", ""), ("Ann Lee", "2026-12-16", "", "slowly")])]
+    md = olcomments.pending_markdown("p", items)
+    assert "- `sections/a.tex`: The bound falls fast." in md and "Ann Lee, 2026-12-17: inserts “fast”; deletes “slowly”" in md
+    assert "None." in olcomments.pending_markdown("p", [])
+
+
+def test_pending_stops_when_a_document_matches_no_file():
+    ranges = [{"id": "d1", "ranges": {"changes": [{"op": {"i": "x", "p": 0}, "metadata": {"ts": "2026-12-17"}}]}}]
+    with pytest.raises(SystemExit, match="pull first"):
+        olcomments.pending("p", ranges, [], {"d1": "newer text"}, {"a.tex": "older text"})
+
+
+USERS_PENDING = [{"id": "u1", "first_name": "Ann", "last_name": "Lee"}]
