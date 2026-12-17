@@ -36,6 +36,8 @@ h2{font-size:17px;line-height:1.3;font-weight:600;margin:2px 0 0;display:-webkit
 .seg button{min-height:32px;font-size:12px;padding:0 9px;border:0;border-radius:6px;background:none;color:var(--soft)}
 .seg button[aria-pressed=true]{background:var(--fill);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
 .lab{font-family:Inter,system-ui,sans-serif;font-size:12px;font-weight:600;color:var(--soft);display:block;margin-bottom:2px}
+.mk-del{background:var(--del);border-radius:3px}.mk-ins{background:var(--ins);border-radius:3px}
+.pair{display:flex;flex-direction:column;gap:6px}.pair .box{max-height:17vh}
 ins{background:var(--ins);text-decoration:none;border-radius:3px;padding:0 2px}
 del{background:var(--del);border-radius:3px;padding:0 2px}
 ol{margin:0;padding-left:18px}
@@ -51,6 +53,7 @@ button:disabled{opacity:.35;cursor:default}
 .sheet{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(12px + env(safe-area-inset-bottom,0px))}
 .sheet.on{display:flex}
 .sheet .txt{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;margin:10px 0}
+.sheet .txt .pair{gap:10px}
 textarea{flex:1;max-height:40vh;width:100%;font:16px/1.5 Inter,system-ui,sans-serif;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);resize:none;margin:10px 0}
 .b2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
@@ -83,13 +86,21 @@ const $=i=>document.getElementById(i);
 let I=[],k=0,dec={},db=null,paper="",dbKnown=false;
 const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e;};
 const segs=s=>{const f=document.createDocumentFragment();for(const[kind,t]of s)f.append(kind?el(kind,t):document.createTextNode(t));return f;};
-const box=(label,content,ui)=>{const b=el("div",null,"box"+(ui?" ui":""));b.onclick=()=>{const cl=b.cloneNode(true);cl.querySelector(".seg")?.remove();$("ftxt").replaceChildren(cl);$("ftxt").firstChild.style.maxHeight="none";$("full").classList.add("on");};b.append(el("span",label,"lab"));typeof content==="string"?b.append(content):b.append(content);return b;};
-let mode="changes";try{mode=localStorage.getItem("rv-mode")||"changes"}catch(e){}
-const pick=(s,f,m)=>m==="changes"?s:(f||s).filter(([k])=>k!==(m==="before"?"ins":"del")).map(([,t])=>["",t]);
-const diffBox=(label,s,f)=>{const b=box(label,segs(pick(s,f,mode)));const g=el("span",null,"seg");
- for(const[m,t]of[["changes","Changes"],["before","Before"],["after","After"]]){const btn=el("button",t);btn.setAttribute("aria-pressed",m===mode);
-  btn.onclick=e=>{e.stopPropagation();mode=m;try{localStorage.setItem("rv-mode",m)}catch(_){}draw();};g.append(btn);}
- b.prepend(g);return b;};
+const box=(label,content,ui)=>{const b=el("div",null,"box"+(ui?" ui":""));b.onclick=()=>{const cl=(b.closest(".pair")||b).cloneNode(true);cl.querySelector(".seg")?.remove();cl.querySelectorAll(".box").forEach(x=>x.style.maxHeight="none");cl.style.maxHeight="none";$("ftxt").replaceChildren(cl);$("full").classList.add("on");};b.append(el("span",label,"lab"));typeof content==="string"?b.append(content):b.append(content);return b;};
+let mode="both";try{mode=localStorage.getItem("rv-mode2")||"both"}catch(e){}
+// Before shows the old words, the removed ones tinted; After the new words, the added ones tinted
+const side=(f,drop)=>f.filter(([k])=>k!==drop).map(([k,t])=>[k?"mk-"+k:"",t]);
+const segs2=s=>{const fr=document.createDocumentFragment();for(const[k,t]of s)fr.append(k?el("span",t,k):document.createTextNode(t));return fr;};
+const seg=()=>{const g=el("span",null,"seg");
+ for(const[m,t]of[["both","Before / After"],["changes","Changes"]]){const btn=el("button",t);btn.setAttribute("aria-pressed",m===mode);
+  btn.onclick=e=>{e.stopPropagation();mode=m;try{localStorage.setItem("rv-mode2",m)}catch(_){}draw();};g.append(btn);}
+ return g;};
+const diffBox=(label,s,f)=>{
+ if(mode==="changes"){const b=box(label,segs(s));b.prepend(seg());return b;}
+ const w=el("div",null,"pair");
+ const b1=box("Before",segs2(side(f||s,"ins")));b1.prepend(seg());
+ const b2=box("After",segs2(side(f||s,"del")));
+ w.append(b1,b2);return w;};
 const okLabel=x=>x.kind==="suggestion"?"Accept":!x.draft?"Approve":{fix:"Apply",structural:"Do it",reply:"Post"}[x.draft.kind];
 const day=s=>{if(!s)return"";const[y,m,d]=s.split("-").map(Number);return `${d} ${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[m-1]}`;};
 const words={approve:"Approved",decline:"Declined",comment:"Comment saved"};
