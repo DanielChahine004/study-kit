@@ -846,7 +846,7 @@ def test_the_rules_command_writes_only_the_marked_part(tmp_path, monkeypatch, ca
 
 KIT = Path(rules.__file__).resolve().parents[2]
 # Rules a kit test enforces in full, shortened to their statement and a pointer to the test: id -> test.
-SHORTENED = {}
+SHORTENED = {"R1": "1.21.0: \"we\" allowed (the user, 17 Dec 2026)"}  # rules whose text changed since v1.10.0
 
 
 def rule_blocks(text):
@@ -867,7 +867,7 @@ def released_rules(tag="v1.10.0"):
     return r.stdout
 
 
-ADDED = {"R14": "1.20.0"}      # rules added after v1.10.0
+ADDED = {"R14": "1.20.0", **{f"L{i}": "1.21.0" for i in range(1, 14)}}      # rules added after v1.10.0
 
 
 def test_every_rule_sits_in_one_group_and_none_is_lost_or_renumbered():
@@ -942,7 +942,7 @@ def test_em_dashes_are_found_in_prose_only():
 
 
 def test_the_register_finds_each_rule_and_skips_math_comments_urls_and_citations():
-    hits = G.register_hits(_f("We fit the model: it holds; the payoff is cheap.\n\n"
+    hits = G.register_hits(_f("The present work fits the model: it holds; the payoff is cheap.\n\n"
                               "It is not a collection effect. It is a pattern effect.\n\n"
                               "The median hides the rim. The key result follows here now.\n\n"
                               "One might think so, and it is wrong.\n\n"
@@ -1020,11 +1020,11 @@ def test_the_register_command_writes_a_report_and_the_annex_turns_a_rule_off(tmp
     (tmp_path / "p/sections").mkdir(parents=True)
     (tmp_path / "kit.toml").write_text("[papers.p]\n")
     (tmp_path / "p/main.tex").write_text("\\usepackage{a}\n\\begin{document}\n\\input{sections/a}\n\\end{document}\n")
-    (tmp_path / "p/sections/a.tex").write_text("We fit it: once; twice.\n")
+    (tmp_path / "p/sections/a.tex").write_text("The present work fits it: once; twice.\n")
     monkeypatch.chdir(tmp_path)
     G.main(["p", "--out", str(tmp_path / "out")])
     text = (tmp_path / "out/register-p.md").read_text()
-    assert "p/sections/a.tex:1  R1  We fit" in text and "- R4: 1" in text and "- R5: 1" in text
+    assert "p/sections/a.tex:1  R1  The present work fits" in text and "- R4: 1" in text and "- R5: 1" in text
     assert "## Current, not history" in text and "p/sections/a.tex:1  \\section" not in text
     (tmp_path / "report").mkdir()
     (tmp_path / "report/writing-terms.md").write_text("# Terms\n\nRegister off: R4, R5\n")

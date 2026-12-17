@@ -307,12 +307,11 @@ depth resolution of 1.66 mm FWHM"
 Decides voice, sentence form and word choice, sentence by sentence.
 Material: the manuscript text, and the annex entry for the venue (R8).
 
-R1. Impersonal voice throughout, except that the paper may state its own
-aim.
-Test: no "we", "our", "I" or "the present work" as an agent. "This
-paper" may be the subject of the one sentence in the abstract and the
-one in the introduction that state what the paper does ("This paper
-systematically quantifies how ..."), and nowhere else.
+R1. The authors act as "we"; otherwise impersonal voice.
+Test: no "I", "the present work" or "the authors" as an agent; "we" and
+"our" are allowed where the authors act ("We quantify how ..."). "This
+paper" may still be the subject of the sentence that states what the
+paper does. (Changed in 1.21.0: "we" allowed, the user's pick, 17 Dec 2026.)
 
 R2. No lead-in, roadmap or summary sentence.
 Test: a sentence whose only content is what follows is removed.
@@ -416,6 +415,113 @@ Fix: "has since been pursued via several methods, including subsurface
 laser engraving, laser-induced optical barriers and nanocomposite
 scintillators, where the particle loading determines how strongly the
 bulk scatters"
+
+## Sentence flow
+
+Decides how each sentence carries its content so that it reads in one pass.
+Drawn from the user's blind A/B picks of 17 Dec 2026 (16 pairs). Material: the
+manuscript text, sentence by sentence. R4 (no colons) and R5 (no semicolons)
+still hold, so each example below obeys them.
+
+L1. Each finding has its own sentence, and the finding is named in words
+before its numbers.
+Test: a sentence that strings the numbers of three or more findings together
+is split.
+Violation: "Without Cherenkov light the bound rises from 160 to 176 ps, the
+gain at 16 mm grows from 6.0 to 9.4%, and the cost at 2 mm falls from 21.3 to
+13.1%."
+Fix: "Without Cherenkov light the bound rises from 160 to 176 ps. Weak
+scattering then helps more and strong scattering costs less, the gain at 16 mm
+growing from 6.0 to 9.4% and the cost at 2 mm falling from 21.3 to 13.1%."
+
+L2. A trend across many values is stated in words with its two ends and the
+table, not as the full list.
+Test: no list of four or more numbers in one sentence.
+Violation: "The cost is 16, 15, 21, 26 and 24% at n = 1.6, 1.7, 1.82, 2.0 and
+2.15."
+Fix: "The cost grows with the refractive index, from 16% at n = 1.6 to 24% at
+n = 2.15 (Table 6)."
+
+L3. Verbs and link words stay; no clause drops its verb.
+Test: a clause after "and" or a comma that omits the verb of the clause
+before it is written out.
+Violation: "close to the bound and their depth resolution more than twice it"
+Fix: "close to the bound, while their depth resolution was more than twice
+the bound"
+
+L4. Subject and verb come early.
+Test: a subject longer than about ten words before its verb is rewritten with
+an actor as subject.
+Violation: "The photon counts on individual pixels, together with the total
+count of each event, are the only information the detector has about ..."
+Fix: "The detector records the photon count on each pixel and the total count
+of each event, and these counts are all it knows about ..."
+
+L5. Familiar information first, the new point last.
+Test: the sentence opens with what the reader already has and ends on what
+it adds.
+Violation: "A depth-dependent total light, which carries the depth
+information, is produced when scattering returns light ..."
+Fix: "Scattering returns light that the absorbing faces would otherwise
+remove, so the total light depends on depth, and that dependence carries the
+depth information."
+
+L6. Plain words over formal ones.
+Test: none of "minimised", "maximised" (of a result), "approximately",
+"utilise", "in order to", "a reduction of".
+Violation: "The depth error is minimised at approximately 20% of the total
+scintillator thickness."
+Fix: "The depth bound is lowest at a scattering length of about a fifth of
+the thickness."
+
+L7. A condition that limits a claim comes before the claim.
+Test: a claim followed by "provided", "as long as" or "if" is reordered.
+Violation: "Bulk scattering is a useful design parameter, provided each
+event's light yield is known to within a few per cent."
+Fix: "With each event's light yield known to within a few per cent, bulk
+scattering is a useful design parameter."
+
+L8. A long comparison opens with its short point, then gives the detail in
+the next sentence.
+Test: no sentence chains "because ..., where ..., while ...".
+Violation: "The optima differ, because the depth bound is lowest at 2 mm,
+where ..., while the timing bound is lowest at 8 to 16 mm, where ..."
+Fix: "The depth and timing optima differ. Depth is best at 2 mm, where ...,
+and timing is best at 8 to 16 mm, where ..."
+
+L9. A verb, not a noun doing the verb's work.
+Test: none of "results in a", "the introduction of", "a reduction in",
+"leads to an increase", "an increase in ... is observed".
+Violation: "The introduction of scattering results in a reduction of the
+interior depth bound by a factor of two."
+Fix: "Scattering halves the interior depth bound."
+
+L10. A difference is given as a percentage, not as a ratio.
+Test: no "N times above", "N times below", "N times higher" for a
+difference under a factor of two.
+Violation: "The estimator lies 1.05 to 1.36 times above the bound."
+Fix: "The estimator's error lies 5 to 36% above the bound."
+
+L11. Two statements linked by cause are joined with the link word.
+Test: a sentence whose content follows from the sentence before it carries
+"so", "since" or "because" instead of standing alone.
+Violation: "Scattering returns light to the sensors. The total light depends
+on depth."
+Fix: "Scattering returns light to the sensors, so the total light depends on
+depth."
+
+L12. The finding first, the figure in parentheses.
+Test: no "Figure N shows", "Table N shows" or "As shown in Fig. N".
+Violation: "Figure 3 shows that the depth bound falls as the scattering
+length shortens."
+Fix: "The depth bound falls as the scattering length shortens (Fig. 3)."
+
+L13. A noun carries at most two modifiers in front of it; more are unpacked
+with prepositions.
+Test: a noun preceded by three or more modifiers is rewritten.
+Violation: "The whole-crystal 80 ps-jitter CTR bound falls by 6%."
+Fix: "The CTR bound over the whole crystal with the 80 ps jitter falls by
+6%."
 
 ## Definitions and naming
 
@@ -639,7 +745,7 @@ The kit's tests (`studykit.testing`, collected by each repository's
 
 `python -m studykit register [paper]` writes `report/register-<paper>.md`, a
 report for a reader to judge and never a failure: the lines a pattern finds
-for R1, R4, R5, R6 and the words of T1-T10 (not T8's verbless sentences, nor
+for R1, R4, R5, R6, L2, L6, L9, L10, L12 and the words of T1-T10 (not T8's verbless sentences, nor
 T1's general "not X but Y"), with a count per rule; wording that tells the
 study's history; floats placed with h, input files without a `% !TeX root`
 line, and a brief still the template's once results exist. A line

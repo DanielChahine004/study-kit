@@ -225,6 +225,11 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
+## Rules added in 1.21
+
+- Sentence flow, L1-L13, from the user's blind A/B picks of 17 Dec 2026: one finding per sentence, a trend in words with its ends, verbs over noun phrases, percentages over ratios, the finding before the figure, at most two modifiers before a noun, and seven more. The register report lists hits for L2, L6, L9, L10 and L12; none is a test failure.
+- R1 now allows "we" where the authors act.
+
 ## Checks added in 1.20
 
 - `test_no_sentence_opens_with_a_bare_pronoun`: R14, no sentence starts with It or They, or with This, These, That or Those plus a verb; exempt a phrase in `[checks] pronoun_opening_ok`.

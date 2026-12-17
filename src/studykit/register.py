@@ -219,10 +219,33 @@ TICS = {
 }
 
 
+L6_WORDS = ["minimised", "minimized", "maximised", "maximized", "approximately", "utilise", "utilize", "utilised",
+            "utilized", "in order to", "a reduction of"]
+FLOW = {   # sentence-flow rules a pattern can point at (L1-L13 in the rules); each hit is for a reader to judge
+    "L2": r"\d[\d.]*\s*%?\s*,\s*\d[\d.]*\s*%?\s*,\s*\d[\d.]*\s*%?\s*,?\s*(?:and|or)\s+\d",
+    "L6": _words(L6_WORDS),
+    "L9": r"\bresults? in an?\b|\bresulted in an?\b|\bthe introduction of\b|\ban? (?:reduction|increase|decrease) (?:in|of)\b"
+          r"|\bleads? to an? (?:increase|decrease|reduction)\b|\bis observed\b",
+    "L10": r"\b\d+(?:\.\d+)?(?:\s*(?:to|-+)\s*\d+(?:\.\d+)?)?\s+times\s+(?:above|below|higher|lower|larger|smaller|greater)\b",
+    "L12": r"\b(?:Figures?|Figs?\.|Tables?)\W+\w+\W*\s+(?:shows?|presents?|illustrates?|demonstrates?)\b|\b[Aa]s shown in\b",
+}
+
+
+def flow_hits(files):
+    """{rule id: hits} for the sentence-flow rules a pattern can point at: L2 (a list of four or more
+    numbers), L6 (formal words), L9 (a noun doing a verb's work), L10 (a difference as a ratio) and L12
+    (the figure before the finding). L1 has no check: a count of numbers does not tell one finding from
+    three (the user's own pick carried six numbers in one finding)."""
+    h = {}
+    for rule, pat in FLOW.items():
+        h[rule] = _sentence_hits(files, lambda s, last, rx=re.compile(pat, re.I): rx.search(s))
+    return h
+
+
 def register_hits(files):
-    """{rule id: hits} for R1, R4, R5, R6 and the lexical tics of T1-T10."""
+    """{rule id: hits} for R1, R4, R5, R6, the sentence-flow rules a pattern can point at and the lexical tics of T1-T10."""
     h = {
-        "R1": _hits(files, r"\b(?:[Ww]e|[Oo]ur|[Oo]urs|us)\b|\bthe present work\b"),
+        "R1": _hits(files, r"\bI\b|\b[Tt]he present work\b|\b[Tt]he authors\b"),
         "R4": _hits(files, r":"),
         "R5": _hits(files, r";"),
         "R6": _hits(files, _words(R6_WORDS), re.I),
@@ -230,6 +253,7 @@ def register_hits(files):
     }
     for rule, pat in TICS.items():
         h[rule] = _sentence_hits(files, lambda s, last, rx=re.compile(pat, re.I if rule != "T10" else 0): rx.search(s))
+    h.update(flow_hits(files))
     h["T4"] = _sentence_hits(files, lambda s, last: re.search(r"\b(?:is|does) not\.$", s))
     h["T5"] = [(f, i, t) for f, i, t in headings(files)
                if re.match(r"[\"'`]|(?:What|Why|How|The one|When)\b", t) or t.rstrip().endswith("?")]
