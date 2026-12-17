@@ -125,7 +125,7 @@ def _trim(segs):
     return out
 
 
-def word_diff(old, new):
+def word_diff(old, new, trim=True):
     """The change from old to new as trimmed segments (see _trim)."""
     a, b = re.split(r"(\s+)", old), re.split(r"(\s+)", new)
     segs = []
@@ -137,7 +137,7 @@ def word_diff(old, new):
                 segs.append(("del", "".join(a[i1:i2])))
             if j2 > j1:
                 segs.append(("ins", "".join(b[j1:j2])))
-    return _trim(segs)
+    return _trim(segs) if trim else [[k, t] for k, t in segs if t]
 
 
 def _after_line(text, p, n=600):
@@ -199,6 +199,7 @@ def suggestion_items(ranges, users, docs, files):
                           "date": max(olcomments._date(m.get("ts")) for m in meta),
                           "title": title, "section": section_of(text, lo),
                           "after": after, "before": "".join(before), "change": _trim(segs),
+                          "full": [[k, t] for k, t in segs if t],
                           "locate": after, "near_text": _after_line(text, hi)})
     return items
 
@@ -243,7 +244,7 @@ def with_drafts(items, drafts):
         if d["kind"] == "fix":
             if not d.get("old") or "new" not in d:
                 raise SystemExit(f"{it['id']}: a fix needs old and new")
-            d = dict(d, change=word_diff(d["old"], d["new"]))
+            d = dict(d, change=word_diff(d["old"], d["new"]), full=word_diff(d["old"], d["new"], trim=False))
         it["draft"] = d
     return items
 
@@ -295,13 +296,16 @@ def locate(words, target, n=3):
     off, v = max(votes.items(), key=lambda kv: kv[1])
     if v < 2 and len(target) > n:
         return None
-    lo, hi = max(0, off), min(len(words), off + len(target) + 2 * len(target) // 10 + 1)
-    # keep the words that belong to the target, so the tail of the run does not spill into the next sentence
-    hit = [k for k in range(lo, hi) if words[k][2] == "" or words[k][2] in target]
-    last = max((k for k in hit if words[k][2] == target[-1]), default=hit[-1] if hit else lo)
-    hit = [k for k in hit if k <= last]
-    page = words[hit[0]][0]
-    return page, [words[k][1] for k in hit if words[k][0] == page]
+    # every matched n-gram near the best alignment (citations shift the alignment along a sentence)
+    slack = len(target) + 40
+    hit = set()
+    for j in range(len(target) - n + 1):
+        for k in idx.get(tuple(target[j:j + n]), []):
+            if abs((k - j) - off) <= slack:
+                hit.update(range(k, k + n))
+    lo, hi = min(hit), max(hit)
+    page = words[lo][0]
+    return page, [words[k][1] for k in range(lo, hi + 1) if words[k][0] == page]
 
 
 def merge_lines(boxes):
@@ -327,8 +331,9 @@ def place(items, pdf, out):
         hit, it["near"] = locate(words, plain_words(it["locate"])), False
         if not hit:      # not in the PDF (commented out, or no words): the page of the text that follows
             after = locate(words, plain_words(it.pop("near_text", "")))
-            if after:
-                hit, it["near"] = (after[0], []), True
+            if after:      # mark the top of the first line that follows: the text sits just before it
+                first = min(merge_lines(after[1]), key=lambda b: (b[1], b[0]))
+                hit, it["near"] = (after[0], [(first[0], first[1] - 3, first[2], first[1] - 1)]), True
         if not hit:
             lost.append(it["id"])
             it["page"], it["boxes"] = None, []
