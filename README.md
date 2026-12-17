@@ -225,6 +225,10 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
+## Added in 1.24
+
+- `review build <paper>`: the open Overleaf feedback (each sentence holding pending tracked changes, each open comment with an optional draft from `report/review-<paper>.json`) as a one-screen phone page, every item shown on its PDF page with its sentence highlighted. `review apply <paper>` carries out the decisions copied from that page (`report/review-decisions-<paper>.json`): it accepts tracked changes on Overleaf, puts back the old wording of declined ones, applies drafted fixes, posts drafted replies and resolves the threads. Needs the `review` extra (pymupdf). Details in `review.py`.
+
 ## Added in 1.23
 
 - `[overleaf] pending = true`: each `pull` rewrites `report/pending-<paper>.md`, every sentence holding a tracked change on Overleaf that nobody has accepted or rejected, with who suggested what (`feedback comments <paper> --pending` by hand). The pull already brings these suggestions into the copy, and `push` already refuses to change a sentence another author wrote on Overleaf, so a push cannot lose or silently accept one.

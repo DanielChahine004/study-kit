@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Paper feedback review</title>
+<meta name="claude:search" content="A one-screen phone page for reviewing a supervisor's feedback on a paper draft one item at a time. Each step shows the whole paper page fitted to the screen, zoomable, with the change highlighted, the change itself, and approve, decline and comment buttons. Like a tracked-changes reviewer.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#16181c,#e9eaec);--soft:light-dark(#62666e,#9ba0a8);--line:light-dark(#e4e6ea,#2a2e34);--fill:light-dark(#f4f5f7,#1b1e23);--acc:light-dark(#1f5fd6,#6d9bff);--ins:light-dark(#dcf3e3,#173826);--del:light-dark(#fbe1e1,#40191b);--warn:light-dark(#9a5b00,#f0b35a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px)}
+.wrap{width:100%;max-width:640px;margin:0 auto;padding:0 16px}
+header{padding-top:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:16px;font-weight:600;margin:0}
+.count{color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.prog{display:flex;gap:2px;height:4px;margin-top:8px}
+.prog i{flex:1;background:var(--fill);border-radius:2px}
+.prog i.d{background:var(--soft)}.prog i.c{background:var(--acc)}
+main{flex:1;display:flex;flex-direction:column;gap:10px;padding-top:12px;padding-bottom:10px;min-height:0}
+.meta{font-size:13px;color:var(--soft)}
+h2{font-size:17px;line-height:1.3;font-weight:600;margin:2px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.view{flex:1;min-height:0;border:1px solid var(--line);border-radius:8px;background:var(--fill);overflow:hidden;position:relative;touch-action:none;cursor:grab}
+.sheetp{position:absolute;left:0;top:0;transform-origin:0 0}
+.sheetp img{display:block;user-select:none;-webkit-user-drag:none;box-shadow:0 0 0 1px var(--line)}
+.hl{position:absolute;background:rgba(255,200,0,.42);border-radius:2px;mix-blend-mode:multiply;pointer-events:none}
+.zh{position:absolute;right:8px;bottom:8px;font-size:12px;color:var(--soft);background:var(--bg);padding:2px 8px;border-radius:10px;pointer-events:none}
+.nopage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--soft);padding:16px;text-align:center}
+.box{background:var(--fill);border-radius:8px;padding:10px 12px;font:15px/1.5 Georgia,serif;max-height:26vh;overflow:hidden;cursor:pointer}
+.box.ui{font-family:Inter,system-ui,sans-serif;font-size:14px}
+.lab{font-family:Inter,system-ui,sans-serif;font-size:12px;font-weight:600;color:var(--soft);display:block;margin-bottom:2px}
+ins{background:var(--ins);text-decoration:none;border-radius:3px;padding:0 2px}
+del{background:var(--del);border-radius:3px;padding:0 2px}
+ol{margin:0;padding-left:18px}
+.state{font-size:13px;font-weight:600;color:var(--acc);min-height:1.2em}
+.state.w{color:var(--warn)}
+footer{border-top:1px solid var(--line);padding-top:10px;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+.btns{display:grid;grid-template-columns:44px repeat(3,minmax(0,1fr)) 44px;gap:8px}
+button{font:600 14px Inter,system-ui,sans-serif;min-height:46px;padding:0 4px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+[hidden]{display:none!important}
+.sheet{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(12px + env(safe-area-inset-bottom,0px))}
+.sheet.on{display:flex}
+.sheet .txt{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;margin:10px 0}
+textarea{flex:1;max-height:40vh;width:100%;font:16px/1.5 Inter,system-ui,sans-serif;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);resize:none;margin:10px 0}
+.b2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+</style>
+</head>
+<body>
+<header class="wrap">
+<div class="row"><h1 id="head">Feedback</h1><span class="count" id="count">Loading…</span></div>
+<div class="prog" id="prog"></div>
+</header>
+<main class="wrap">
+<div><div class="meta" id="meta"></div><h2 id="title" title="Tap to read in full"></h2></div>
+<div class="view" id="view"><div class="sheetp" id="sp"><img id="pimg" alt="The paper page, the item highlighted" draggable="false"></div><span class="zh" id="zh">Pinch or double-tap to zoom</span><div class="nopage" id="nop" hidden>Not found in the PDF; the change below is complete.</div><span class="zh" id="near" hidden style="left:8px;right:auto;bottom:auto;top:8px">Not in the PDF; this is the page it sits on</span></div>
+<div id="change"></div>
+<div class="state" id="state"></div>
+</main>
+<footer><div class="wrap btns">
+<button id="prev" aria-label="Previous">‹</button>
+<button id="no">Decline</button>
+<button id="cm">Comment</button>
+<button id="ok" class="go">Approve</button>
+<button id="next" aria-label="Next">›</button>
+</div></footer>
+<div class="sheet" id="full"><div class="row"><h1>In full</h1><button id="fclose" style="padding:0 16px">Close</button></div><div class="txt" id="ftxt"></div></div>
+<div class="sheet" id="cms"><div class="row"><h1>Comment</h1><span class="meta" id="cmeta"></span></div>
+<textarea id="cmt" placeholder="A note to Claude about this item"></textarea>
+<div class="b2"><button id="ccancel">Cancel</button><button id="csave" class="go">Save</button></div></div>
+<script>
+{
+const $=i=>document.getElementById(i);
+let I=[],k=0,dec={},db=null,paper="",dbKnown=false;
+const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e;};
+const segs=s=>{const f=document.createDocumentFragment();for(const[kind,t]of s)f.append(kind?el(kind,t):document.createTextNode(t));return f;};
+const box=(label,content,ui)=>{const b=el("div",null,"box"+(ui?" ui":""));b.onclick=()=>{$("ftxt").replaceChildren(b.cloneNode(true));$("ftxt").firstChild.style.maxHeight="none";$("full").classList.add("on");};b.append(el("span",label,"lab"));typeof content==="string"?b.append(content):b.append(content);return b;};
+const okLabel=x=>x.kind==="suggestion"?"Accept":!x.draft?"Approve":{fix:"Apply",structural:"Do it",reply:"Post"}[x.draft.kind];
+const day=s=>{if(!s)return"";const[y,m,d]=s.split("-").map(Number);return `${d} ${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[m-1]}`;};
+const words={approve:"Approved",decline:"Declined",comment:"Comment saved"};
+
+const draw=()=>{
+ const x=I[k];if(!x)return;
+ const n=Object.keys(dec).filter(i=>I.some(y=>y.id===i)).length;
+ $("count").textContent=`${k+1} of ${I.length} · ${n} decided`;
+ [...$("prog").children].forEach((e,i)=>e.className=i===k?"c":dec[I[i].id]?"d":"");
+ const who=x.by||"Someone";
+ $("meta").textContent=[x.kind==="suggestion"?`${who}'s tracked change`:`${who}'s comment`+(x.draft?` · ${x.draft.kind==="fix"?"fix drafted":x.draft.kind==="structural"?"structural":"reply drafted"}`:" · no draft yet"),
+  x.section,x.page?`p. ${x.page}`:"",day(x.date)].filter(Boolean).join(" · ");
+ $("title").textContent=x.title;
+ const c=$("change");c.replaceChildren();
+ if(x.kind==="suggestion")c.append(box("Change",segs(x.change)));
+ else if(x.draft&&x.draft.kind==="fix"){c.append(box("Fix",segs(x.draft.change)));if(x.draft.reply)c.append(Object.assign(box("Reply to post, then resolve",x.draft.reply,1),{style:"margin-top:8px"}));}
+ else if(x.draft&&x.draft.kind==="structural"){const o=el("ol");(x.draft.plan||[]).forEach(p=>o.append(el("li",p)));c.append(box("What Claude would do",o,1));}
+ else if(x.draft)c.append(box(x.draft.resolve===false?"Reply to post":"Reply to post, then resolve",x.draft.reply||"",1));
+ else c.append(box("On the text",x.anchor||"",0));
+ const d=dec[x.id];$("state").textContent=d?words[d.action]+(d.note?`: ${d.note}`:""):"";$("state").className="state";
+ if(!db&&dbKnown){$("state").textContent="Decisions cannot be saved in this view (signed out?)";$("state").className="state w";}
+ $("ok").textContent=okLabel(x);
+ $("ok").disabled=!db||(x.kind==="comment"&&!x.draft);$("no").disabled=$("cm").disabled=!db;
+ $("prev").disabled=k===0;$("next").disabled=k===I.length-1;
+ showPage(x);
+ try{localStorage.setItem("rv-"+paper,x.id)}catch(e){}
+};
+
+// page viewer: the whole page fitted, then pinch, wheel or double-tap to zoom and drag to look around
+const view=$("view"),sp=$("sp"),img=$("pimg");let fit=1,z=1,tx=0,ty=0,cur=null;const pts=new Map();let pinch=null,lastTap=0;
+const apply=()=>{const W=view.clientWidth,H=view.clientHeight,w=img.naturalWidth*fit*z,h=img.naturalHeight*fit*z;
+ tx=w<=W?(W-w)/2:Math.min(0,Math.max(W-w,tx));ty=h<=H?(H-h)/2:Math.min(0,Math.max(H-h,ty));
+ sp.style.transform=`translate(${tx}px,${ty}px) scale(${fit*z})`;$("zh").style.display=z>1.01||!cur?"none":"";};
+const reset=()=>{if(!img.naturalWidth)return;fit=Math.min(view.clientWidth/img.naturalWidth,view.clientHeight/img.naturalHeight);z=1;apply();};
+const zoomAt=(nz,cx,cy)=>{nz=Math.min(6,Math.max(1,nz));const r=nz/z;tx=cx-(cx-tx)*r;ty=cy-(cy-ty)*r;z=nz;apply();};
+const showPage=x=>{
+ [...sp.querySelectorAll(".hl")].forEach(e=>e.remove());
+ $("nop").hidden=!!x.page;$("near").hidden=!x.near;sp.style.display=x.page?"":"none";cur=x.page||null;
+ if(!x.page){apply();return;}
+ const src=`page-${x.page}.jpg`;
+ const add=()=>{for(const[a,b,c2,d]of x.boxes){const h=el("div",null,"hl");Object.assign(h.style,{left:a*img.naturalWidth+"px",top:b*img.naturalHeight+"px",width:(c2-a)*img.naturalWidth+"px",height:(d-b)*img.naturalHeight+"px"});sp.append(h);}reset();};
+ if(img.getAttribute("src")===src&&img.complete)add();else{img.onload=add;img.src=src;}
+};
+const ro=new ResizeObserver(reset);ro.observe(view);
+const local=e=>{const b=view.getBoundingClientRect();return[e.clientX-b.left,e.clientY-b.top];};
+view.addEventListener("pointerdown",e=>{if(!cur)return;view.setPointerCapture(e.pointerId);pts.set(e.pointerId,local(e));
+ if(pts.size===1){const t=Date.now();if(t-lastTap<300){const[cx,cy]=local(e);z>1.01?reset():zoomAt(3,cx,cy);lastTap=0;}else lastTap=t;}
+ if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),z};}});
+view.addEventListener("pointermove",e=>{if(!pts.has(e.pointerId))return;const p=local(e),o=pts.get(e.pointerId);pts.set(e.pointerId,p);
+ if(pts.size===2&&pinch){const[a,b]=[...pts.values()];zoomAt(pinch.z*Math.hypot(a[0]-b[0],a[1]-b[1])/pinch.d,(a[0]+b[0])/2,(a[1]+b[1])/2);}
+ else if(pts.size===1){tx+=p[0]-o[0];ty+=p[1]-o[1];apply();}});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;};
+view.addEventListener("pointerup",up);view.addEventListener("pointercancel",up);
+view.addEventListener("wheel",e=>{if(!cur)return;e.preventDefault();const[cx,cy]=local(e);zoomAt(z*Math.exp(-e.deltaY/300),cx,cy);},{passive:false});
+
+const decide=async(action,note)=>{
+ const x=I[k],v={action,note:note||"",at:new Date().toISOString()};
+ try{await db.doc("decisions/"+x.id).set(v);dec[x.id]=v;if(k<I.length-1)k++;draw();}
+ catch(e){$("state").textContent="Not saved: "+(e&&e.message||e);$("state").className="state w";}
+};
+$("prev").onclick=()=>{if(k>0){k--;draw();}};
+$("next").onclick=()=>{if(k<I.length-1){k++;draw();}};
+$("ok").onclick=()=>decide("approve");
+$("no").onclick=()=>decide("decline");
+$("cm").onclick=()=>{const d=dec[I[k].id];$("cmeta").textContent=`${k+1} of ${I.length}`;$("cmt").value=d&&d.action==="comment"?d.note:"";$("cms").classList.add("on");$("cmt").focus();};
+$("ccancel").onclick=()=>$("cms").classList.remove("on");
+$("csave").onclick=()=>{const t=$("cmt").value.trim();$("cms").classList.remove("on");if(t)decide("comment",t);};
+$("title").onclick=()=>{const x=I[k];$("ftxt").textContent=x.messages?x.messages.map(m=>`${m.by}: ${m.text}`).join("\n\n")+(x.anchor?`\n\nOn the text:\n${x.anchor}`:""):x.title;$("full").classList.add("on");};
+$("fclose").onclick=()=>$("full").classList.remove("on");
+addEventListener("keydown",e=>{if(e.target.tagName==="TEXTAREA")return;if(e.key==="ArrowLeft")$("prev").click();if(e.key==="ArrowRight")$("next").click();});
+
+(async()=>{
+ const r=await fetch("items.json");const data=await r.json();I=data.items;paper=data.paper;
+ $("head").textContent=`${paper} · feedback`;document.title=`${paper} feedback review`;
+ $("prog").replaceChildren(...I.map(()=>el("i")));
+ try{const id=localStorage.getItem("rv-"+paper);const j=I.findIndex(x=>x.id===id);if(j>=0)k=j;}catch(e){}
+ if(!I.length){$("count").textContent="Nothing open";$("title").textContent="No open comments or suggestions.";return;}
+ draw();
+ db=await(window.claude?.use?.("db")??null);dbKnown=true;
+ if(db){db.collection("decisions").onSnapshot(s=>{dec={};s.docs.forEach(d=>dec[d.id]=d.data());draw();},()=>{});}
+ draw();
+})();
+}
+</script>
+</body>
+</html>

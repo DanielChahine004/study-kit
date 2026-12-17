@@ -14,6 +14,7 @@ python -m studykit sync       before the tests: move to a newer release if one i
                               or with STUDYKIT_NO_UPDATE=1
 python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
+python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
 python -m studykit feedback [paper]   append others' Overleaf edits to report/feedback-<paper>.jsonl; `feedback comments` reads comments from Overleaf, `feedback add` logs one by hand (see feedback.py)
 python -m studykit xref [paper]   write the cross-reference files between a paper and its supplement (see xref.py)
 python -m studykit snapshot <folder> <source> [commit] [-- path ...]   stamped copy of another repo's
@@ -147,4 +148,5 @@ if __name__ == "__main__":
      "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:]),
      "xref": lambda: xref.main(sys.argv[2:]),
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
+     "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),
      "edits": lambda: sys.exit(edits.main(sys.argv[2:]))}[cmd]()
