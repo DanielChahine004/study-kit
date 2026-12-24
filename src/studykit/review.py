@@ -7,7 +7,10 @@ Flow:
 1. `build` reads the live project (open comments and pending tracked changes, with the Overleaf cookie of
    studykit.olcomments), the drafts in report/review-<paper>.json and the built PDF (default
    build/<paper>/main.pdf, which must be newer than every .tex file of the paper). It writes DIR (default
-   build/review-<paper>/): index.html, items.json and one picture per page that holds an item.
+   build/review-<paper>/): index.html, items.json and one picture per page that holds an item; the same
+   items go to report/review-items-<paper>.json, which the paperstore viewer's Review tab reads (each
+   item's "quote" holds the PDF's words at its boxes, so a viewer of another build of the PDF can check
+   them before marking). The Review tab writes the taps to report/review-decisions-<paper>.json itself.
    Items: one per sentence holding pending tracked changes (id "s-<first change id>") and one per open
    comment thread (id "c-<thread id>"), each placed on its PDF page with the sentence's boxes.
 2. DIR is published as a page with a database (collection `decisions`, one document per item id:
@@ -57,6 +60,7 @@ from studykit.overleaf import PAPERS, ROOT, blob, remote
 
 DRAFTS = "report/review-{paper}.json"
 DECISIONS = "report/review-decisions-{paper}.json"
+ITEMS = "report/review-items-{paper}.json"      # written by build, read by the paperstore viewer's Review tab
 LOG = "report/review-log-{paper}.jsonl"
 PAGE = Path(__file__).with_name("review_page.html")
 CONTEXT = 10        # words kept on each side of a change in the change box
@@ -280,7 +284,7 @@ def pdf_words(doc):
 
 
 def locate(words, target, n=3):
-    """(page index, [boxes]) of the run of PDF words matching target words, by voting on n-gram offsets;
+    """(page index, [boxes], [words]) of the run of PDF words matching target words, by voting on n-gram offsets;
     None if fewer than two n-grams agree."""
     idx = {}
     seq = [w for _, _, w in words]
@@ -305,7 +309,7 @@ def locate(words, target, n=3):
                 hit.update(range(k, k + n))
     lo, hi = min(hit), max(hit)
     page = words[lo][0]
-    return page, [words[k][1] for k in range(lo, hi + 1) if words[k][0] == page]
+    return page, [words[k][1] for k in range(lo, hi + 1) if words[k][0] == page], [words[k][2] for k in range(lo, hi + 1) if words[k][0] == page]
 
 
 def merge_lines(boxes):
@@ -333,14 +337,15 @@ def place(items, pdf, out):
             after = locate(words, plain_words(it.pop("near_text", "")))
             if after:      # mark the top of the first line that follows: the text sits just before it
                 first = min(merge_lines(after[1]), key=lambda b: (b[1], b[0]))
-                hit, it["near"] = (after[0], [(first[0], first[1] - 3, first[2], first[1] - 1)]), True
+                hit, it["near"] = (after[0], [(first[0], first[1] - 3, first[2], first[1] - 1)], after[2]), True
         if not hit:
             lost.append(it["id"])
-            it["page"], it["boxes"] = None, []
+            it["page"], it["boxes"], it["quote"] = None, [], ""
             continue
-        page, boxes = hit
+        page, boxes, said = hit
         r = doc[page].rect
         it["page"] = page + 1
+        it["quote"] = " ".join(said)      # the PDF's words at the boxes: a viewer of another build checks them before marking
         it["boxes"] = [[round((x0 - 1) / r.width, 4), round((y0 - 1) / r.height, 4),
                         round((x1 + 1) / r.width, 4), round((y1 + 1) / r.height, 4)] for x0, y0, x1, y1 in merge_lines(boxes)]
         pages.add(page)
@@ -372,8 +377,10 @@ def build(paper, pdf=None, out=None, root=ROOT, get=None):
     for it in items:
         for k in ("locate", "after", "before", "near_text"):
             it.pop(k, None)
-    (out / "items.json").write_text(json.dumps({"paper": paper, "built": datetime.date.today().isoformat(), "items": items},
-                                               ensure_ascii=False, indent=1), encoding="utf-8")
+    payload = json.dumps({"paper": paper, "built": datetime.date.today().isoformat(), "items": items}, ensure_ascii=False, indent=1)
+    (out / "items.json").write_text(payload, encoding="utf-8")
+    # the paperstore viewer's Review tab reads the items from the study repo; it writes the user's taps to DECISIONS
+    (root / ITEMS.format(paper=paper)).write_text(payload + "\n", encoding="utf-8")
     shutil.copy(PAGE, out / "index.html")
     n_s = sum(it["kind"] == "suggestion" for it in items)
     print(f"{paper}: {len(items)} items ({n_s} sentences with suggestions, {len(items) - n_s} comments, "

@@ -47,7 +47,7 @@ def test_drafts_must_name_open_comments_and_a_fix_needs_old_and_new():
 def test_plain_words_drop_latex_and_locate_finds_the_run():
     assert review.plain_words(r"The CRLB~\citep{X} is $x$ the \emph{bound}, Cram\'er--Rao.") == ["the", "crlb", "is", "the", "bound", "cramerrao"]
     words = [(0, (i, 0, i + 1, 1), w) for i, w in enumerate("a b c the bound falls fast here d e".split())]
-    page, boxes = review.locate(words, "the bound falls fast here".split())
+    page, boxes, said = review.locate(words, "the bound falls fast here".split())
     assert page == 0 and [b[0] for b in boxes] == [3, 4, 5, 6, 7]
 
 
@@ -84,3 +84,14 @@ def test_apply_accepts_restores_edits_replies_and_resolves(tmp_path, monkeypatch
     dec.write_text(json.dumps({"s-c1": {"action": "decline"}}))
     review.apply("paper", root=tmp_path, send=lambda *a: None)
     assert "falls  here" in f.read_text()
+
+
+def test_place_keeps_the_pdf_words_at_the_boxes(tmp_path):
+    pymupdf = pytest.importorskip("pymupdf")
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 100), "a b c the bound falls fast here d e")
+    doc.save(tmp_path / "t.pdf")
+    items = [{"id": "s-1", "locate": "the bound falls fast here"}, {"id": "s-2", "locate": "nowhere at all in it"}]
+    lost = review.place(items, tmp_path / "t.pdf", tmp_path)
+    assert lost == ["s-2"] and items[0]["page"] == 1 and items[0]["quote"] == "the bound falls fast here"
+    assert items[1]["quote"] == ""
