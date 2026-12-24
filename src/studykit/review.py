@@ -6,7 +6,8 @@ r"""Review queue: the open Overleaf feedback on a paper, one item at a time, dec
 Flow:
 1. `build` reads the live project (open comments and pending tracked changes, with the Overleaf cookie of
    studykit.olcomments), the drafts in report/review-<paper>.json and the built PDF (default
-   build/<paper>/main.pdf, which must be newer than every .tex file of the paper). It writes DIR (default
+   build/<paper>-draft/draft.pdf, the draft the paperstore viewer shows, which must be newer than every
+   .tex file of the paper). It writes DIR (default
    build/review-<paper>/): index.html, items.json and one picture per page that holds an item; the same
    items go to report/review-items-<paper>.json, which the paperstore viewer's Review tab reads (each
    item's "quote" holds the PDF's words at its boxes, so a viewer of another build of the PDF can check
@@ -358,9 +359,10 @@ def place(items, pdf, out):
 
 def build(paper, pdf=None, out=None, root=ROOT, get=None):
     root = Path(root)
-    pdf = Path(pdf or root / "build" / paper / "main.pdf")
+    # the draft is the PDF the paperstore viewer shows (published to the drafts branch), so items are placed on it
+    pdf = Path(pdf or root / "build" / f"{paper}-draft" / "draft.pdf")
     if not pdf.exists():
-        raise SystemExit(f"{pdf}: no PDF; build the paper first")
+        raise SystemExit(f"{pdf}: no PDF; build the draft first (pixi run {paper}-draft), or name a PDF with --pdf")
     newest = max(f.stat().st_mtime for f in (root / paper_dir(paper)).rglob("*.tex"))
     if pdf.stat().st_mtime < newest:
         raise SystemExit(f"{pdf} is older than the paper's .tex files; rebuild it first")
