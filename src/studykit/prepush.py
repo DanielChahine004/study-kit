@@ -56,9 +56,27 @@ exec pixi run --manifest-path "$top/pixi.toml" --frozen python -m studykit.prepu
 """
 
 
+GIT_LOCAL = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+             "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+             "GIT_CONFIG_COUNT", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE", "GIT_NAMESPACE",
+             "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_INTERNAL_SUPER_PREFIX")
+
+
+def clean_env(env: dict | None = None) -> dict:
+    """env (default os.environ) without the repository variables git sets for a hook (`git rev-parse
+    --local-env-vars`): left in, a push from a linked worktree points every git command, the clone's and
+    the check tasks', at the pushing repository (Fast QMD, 26 Dec 2026: its checkout was detached and
+    made sparse)."""
+    env = dict(os.environ if env is None else env)
+    local = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, env={
+        k: v for k, v in env.items() if k not in GIT_LOCAL}).stdout.split()
+    return {k: v for k, v in env.items() if k not in (*GIT_LOCAL, *local) and not k.startswith("GIT_CONFIG_KEY_")
+            and not k.startswith("GIT_CONFIG_VALUE_")}
+
+
 def git(*args: str, cwd: Path | str | None = None, check: bool = True) -> str:
     """A git command's output, stripped; a failure raises naming the command unless check is False."""
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=clean_env())
     if check and r.returncode:
         raise SystemExit(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout.strip()
@@ -100,9 +118,19 @@ def install(root: Path | None = None, quiet: bool = False) -> bool:
     return True
 
 
+def hook_is_foreign(root: Path | None = None) -> bool:
+    """True when this checkout has a pre-push hook that is not ours."""
+    try:
+        h = hook_path(Path(root or git("rev-parse", "--show-toplevel")))
+    except SystemExit:
+        return False
+    return h.exists() and MARK not in h.read_text()
+
+
 def changed(base: str, sha: str, cwd: Path) -> list[str]:
     """Files that differ between commits base and sha."""
-    return [f for f in git("diff", "--name-only", base, sha, cwd=cwd).splitlines() if f]
+    # --no-renames: a move from src/x to plan/x lists both sides, so it is not taken for a notes-only change
+    return [f for f in git("diff", "--name-only", "--no-renames", base, sha, cwd=cwd).splitlines() if f]
 
 
 def only_skipped(files: list[str], skip: list[str]) -> bool:
@@ -189,7 +217,7 @@ def run_checks(root: str, sha: str, log: str) -> int:
         for name in todo:
             cmd, env, _ = table[name]
             prefix = env_path(root, env)
-            e = {**os.environ, "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
+            e = {**clean_env(), "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
                  "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone),
                  # the user's caches stay (Tectonic's bundle: without it each draft downloads it again, minutes)
                  "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")}
@@ -294,6 +322,9 @@ def precheck(root: Path | None = None) -> int:
 def hook(argv: list[str], stdin=sys.stdin) -> int:
     """The pre-push hook: argv is [remote name, url]; stdin has '<local ref> <sha> <remote ref> <sha>' lines."""
     remote, url = argv[0], argv[1]
+    keep = clean_env()                  # the runner and the publish step start clean too
+    os.environ.clear()
+    os.environ.update(keep)
     root = Path(git("rev-parse", "--show-toplevel"))
     s = settings(config.load(root))
     if s is None:
@@ -338,7 +369,8 @@ def main(argv: list[str]) -> int:
     if cmd == "publish":
         return publish(*rest)
     if cmd == "install":
-        return 0 if install() else 1
+        # nothing to install (no [prepush], or a source download that is no git checkout) is no error
+        return 0 if install() or not hook_is_foreign() else 1
     if cmd == "status":
         cfg = config.load()
         h = hook_path(cfg["root"])

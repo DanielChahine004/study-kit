@@ -168,3 +168,40 @@ def test_precheck_records_a_pass_that_the_push_reuses(repo, tmp_path, capsys, mo
     log = repo / ".git" / "studykit-prepush" / f"{good}.log"
     log.write_text(log.read_text().replace("all checks passed", ""))      # a partial log is no pass
     assert not prepush.passed(log)
+
+
+def test_a_push_from_a_linked_worktree_leaves_it_alone(repo, tmp_path, monkeypatch):
+    # Fast QMD, 26 Dec 2026: git's GIT_DIR for the hook made the clone's checkout detach the pushing worktree
+    wt = tmp_path / "wt"
+    sh("git", "worktree", "add", "-q", "-b", "topic", str(wt), cwd=repo)
+    for env in ("default", "paper"):
+        (wt / ".pixi" / "envs" / env / "bin").mkdir(parents=True)
+    sha = commit(wt, "ok.txt", "good\nmore\n", "on topic")
+    monkeypatch.setenv("GIT_DIR", sh("git", "rev-parse", "--absolute-git-dir", cwd=wt))
+    monkeypatch.chdir(wt)
+    prepush.hook(["origin", str(tmp_path / "remote.git")], io.StringIO(f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\n"))
+    monkeypatch.delenv("GIT_DIR", raising=False)
+    assert sh("git", "symbolic-ref", "HEAD", cwd=wt) == "refs/heads/topic"
+    assert sh("git", "rev-parse", "HEAD", cwd=wt) == sha and sh("git", "status", "--porcelain", cwd=wt) == ""
+
+
+def test_a_move_out_of_the_code_into_notes_is_checked(repo):
+    # Fast QMD, 26 Dec 2026: without --no-renames a move src/x -> plan/x listed only plan/x, so it was skipped
+    base = sh("git", "rev-parse", "HEAD", cwd=repo)
+    commit(repo, "src/x.py", "x = 1\n" * 20, "code")
+    base = sh("git", "rev-parse", "HEAD", cwd=repo)
+    (repo / "plan").mkdir(exist_ok=True)
+    sh("git", "mv", "src/x.py", "plan/x.py", cwd=repo)
+    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "move", cwd=repo)
+    files = prepush.changed(base, sh("git", "rev-parse", "HEAD", cwd=repo), repo)
+    assert "src/x.py" in files and not prepush.only_skipped(files, prepush.SKIP)
+
+
+def test_install_outside_a_git_checkout_is_no_error(repo, tmp_path, monkeypatch):
+    src = tmp_path / "download"
+    src.mkdir()
+    for f in ("pixi.toml", "kit.toml"):
+        (src / f).write_text((repo / f).read_text())
+    monkeypatch.chdir(src)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert prepush.main(["install"]) == 0
