@@ -44,6 +44,11 @@
     comments = false                      # true: each pull also logs the project's comments (studykit.olcomments; needs the Overleaf cookie)
     pending = false                       # true: each pull rewrites report/pending-<paper>.md, the sentences holding unsettled tracked changes (same cookie)
 
+    [prepush]                             # optional (studykit.prepush): checks on this PC before each push, in place of CI
+    checks = ["test", "paper1-draft"]     # pixi tasks run on the pushed commit in a clean clone; a failure refuses the push
+    drafts = ["paper1"]                   # build/<p>-draft/draft.pdf published to the drafts branch after a push to main
+    skip = ["correspondence.md", "plan/**"]   # a push changing only these runs nothing (the default)
+
     [rules]
     copy = "report/writing-rules.md"      # where `python -m studykit rules` puts the core rules
     agent = "CLAUDE.md"                   # optional: the file whose marked part holds the kit's shared agent

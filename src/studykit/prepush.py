@@ -1,0 +1,273 @@
+r"""Checks before a push, run on this PC: the commit being pushed is tested in a clean clone, and a
+failure refuses the push. After a push to main passes, the drafts it built are published to the
+`drafts` branch. This takes the place of the GitHub workflows, which become manual only.
+
+    [prepush]                                   # kit.toml; without this table nothing is installed
+    checks = ["test", "paper1-draft"]           # pixi tasks run, in order, on the pushed commit
+    drafts = ["paper1"]                         # build/<p>-draft/draft.pdf, published after a push to main
+    skip = ["correspondence.md", "plan/**"]     # a push changing only these runs nothing (the default)
+
+    python -m studykit hooks install            # also done by `python -m studykit sync` (the test task)
+    python -m studykit hooks status
+
+Flow of one push (git calls .git/hooks/pre-push with the remote, and one line per ref on stdin):
+1. For each branch pushed (deletions and the drafts branch excepted), the files changed since the
+   remote's commit (or since <remote>/main, for a new branch). Only `skip` files: nothing runs.
+2. The commit is cloned into a temporary folder (nothing uncommitted or ignored comes along) and each
+   check task runs there, with the task's command from pixi.toml and its environment's PATH from this
+   checkout's .pixi/envs/<env>. A missing environment, a pixi.lock in the commit that differs from the
+   checkout's, or any failed task refuses the push, naming the cause; the log is kept in
+   <git dir>/studykit-prepush/<commit>.log.
+3. `git config studykit.runner "<prefix>"` runs step 2 under a job runner, e.g.
+   "job run --step none --eta 5m --queue --check --wait --why 'pre-push checks' --". Unset, step 2
+   runs directly. A runner that refuses or fails refuses the push.
+4. A push to main that passed: the drafts' PDFs are kept, and a small background process waits until
+   the remote's main is that commit (up to 10 minutes; a push that failed never gets there), then
+   force-pushes them as the one-commit `drafts` branch. Its log: <git dir>/studykit-prepush/drafts.log.
+"""
+import fnmatch
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+from . import config
+
+ZERO = "0" * 40
+MARK = "# installed by study-kit (python -m studykit hooks install)"
+SKIP = ["correspondence.md", "plan/**"]
+WAIT_S = 600
+HOOK = f"""#!/bin/sh
+{MARK}
+# The study's checks on the commit being pushed; see `python -m studykit.prepush --help`.
+# No pixi, no environment or a failed check refuses the push.
+top=$(git rev-parse --show-toplevel) || exit 1
+exec pixi run --manifest-path "$top/pixi.toml" --frozen python -m studykit.prepush hook "$@"
+"""
+
+
+def git(*args: str, cwd: Path | str | None = None, check: bool = True) -> str:
+    """A git command's output, stripped; a failure raises naming the command unless check is False."""
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise SystemExit(f"git {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def settings(cfg: dict | None = None) -> dict | None:
+    """kit.toml's [prepush] table with defaults, or None when the repository has none."""
+    cfg = cfg or config.load()
+    p = cfg.get("prepush")
+    if p is None:
+        return None
+    if not p.get("checks"):
+        raise SystemExit("kit.toml [prepush] needs checks = [pixi task names]")
+    return {"checks": list(p["checks"]), "drafts": list(p.get("drafts", [])), "skip": list(p.get("skip", SKIP))}
+
+
+def hook_path(root: Path) -> Path:
+    """The pre-push hook of the repository at root (its main checkout's, shared by worktrees)."""
+    common = Path(git("rev-parse", "--git-common-dir", cwd=root))
+    return (common if common.is_absolute() else Path(root) / common) / "hooks" / "pre-push"
+
+
+def install(root: Path | None = None, quiet: bool = False) -> bool:
+    """Write the pre-push hook if kit.toml has [prepush]. A hook that is not ours is left alone, loudly."""
+    cfg = config.load(root)
+    root = cfg["root"]
+    if settings(cfg) is None or not (root / ".git").exists():
+        return False
+    h = hook_path(root)
+    if h.exists() and MARK not in h.read_text():
+        print(f"study-kit: {h} is someone else's hook; not replaced, so pushes are not checked", file=sys.stderr)
+        return False
+    if not h.exists() or h.read_text() != HOOK:
+        h.parent.mkdir(parents=True, exist_ok=True)
+        h.write_text(HOOK)
+        h.chmod(0o755)
+        if not quiet:
+            print(f"study-kit: pre-push checks installed ({h})")
+    return True
+
+
+def changed(base: str, sha: str, cwd: Path) -> list[str]:
+    """Files that differ between commits base and sha."""
+    return [f for f in git("diff", "--name-only", base, sha, cwd=cwd).splitlines() if f]
+
+
+def only_skipped(files: list[str], skip: list[str]) -> bool:
+    """True when every file matches one of the skip globs."""
+    return bool(files) and all(any(fnmatch.fnmatch(f, g) or f == g for g in skip) for f in files)
+
+
+def tasks(root: Path) -> dict[str, tuple[str, str]]:
+    """{task: (command, environment)} from pixi.toml: [tasks] in default, [feature.X.tasks] in the first
+    environment that holds feature X."""
+    m = tomllib.loads((Path(root) / "pixi.toml").read_text())
+    envs = m.get("environments", {})
+    out = {k: (v if isinstance(v, str) else v["cmd"], "default") for k, v in m.get("tasks", {}).items()}
+    for feat, body in m.get("feature", {}).items():
+        env = next((e for e, v in envs.items() if feat in (v if isinstance(v, list) else v.get("features", []))), None)
+        for k, v in body.get("tasks", {}).items():
+            if env is None:
+                raise SystemExit(f"pixi.toml: task {k} is in feature {feat}, which no environment uses")
+            out.setdefault(k, (v if isinstance(v, str) else v["cmd"], env))
+    return out
+
+
+def env_path(root: Path, env: str) -> Path:
+    """This checkout's installed pixi environment env; missing raises naming the install command."""
+    d = Path(root) / ".pixi" / "envs" / env
+    if not (d / "bin").is_dir():
+        raise SystemExit(f"pixi environment {env} is not installed in {root}: run `pixi install -e {env}`")
+    return d
+
+
+def run_checks(root: str, sha: str, log: str) -> int:
+    """Run the [prepush] checks on commit sha in a clean clone; the drafts' PDFs are copied beside the log.
+    Returns 0 when all pass. Everything goes to log."""
+    root = Path(root)
+    s = settings(config.load(root))
+    table = tasks(root)
+    with open(log, "w") as out, tempfile.TemporaryDirectory() as tmp:
+        def say(msg):
+            out.write(msg + "\n")
+            out.flush()
+        clone, home = Path(tmp) / "repo", Path(tmp) / "home"
+        home.mkdir()
+        git("clone", "-q", "--no-checkout", str(root), str(clone))
+        git("checkout", "-q", sha, cwd=clone)
+        lock = git("show", f"{sha}:pixi.lock", cwd=root, check=False)
+        if lock and (root / "pixi.lock").read_text().strip() != lock:
+            say("refused: pixi.lock in the pushed commit differs from this checkout's (run `pixi install`, test, commit)")
+            return 1
+        for name in s["checks"]:
+            if name not in table:
+                say(f"refused: check {name!r} is not a task in pixi.toml")
+                return 1
+            cmd, env = table[name]
+            prefix = env_path(root, env)
+            e = {**os.environ, "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
+                 "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone)}
+            e.pop("PAPERSTORE", None)
+            say(f"== {name} ({env}): {cmd}")
+            t = time.time()
+            r = subprocess.run(cmd, shell=True, cwd=clone, env=e, stdout=out, stderr=subprocess.STDOUT)
+            say(f"== {name}: exit {r.returncode} in {time.time() - t:.0f} s")
+            if r.returncode:
+                say(f"refused: {name} failed")
+                return r.returncode
+        keep = Path(log).with_suffix("")
+        for p in s["drafts"]:
+            pdf = clone / "build" / f"{p}-draft" / "draft.pdf"
+            if not pdf.exists():
+                say(f"refused: drafts names {p}, but the checks made no {pdf.relative_to(clone)}")
+                return 1
+            (keep / p).mkdir(parents=True, exist_ok=True)
+            shutil.copy(pdf, keep / p / "draft.pdf")
+        say("all checks passed")
+        return 0
+
+
+def publish(url: str, sha: str, folder: str, log: str) -> int:
+    """Wait until url's main is sha, then force-push folder's <paper>/draft.pdf as the drafts branch."""
+    with open(log, "a") as out:
+        def say(msg):
+            out.write(f"{time.strftime('%F %T')} {sha[:7]}: {msg}\n")
+            out.flush()
+        end = time.time() + WAIT_S
+        while True:
+            head = git("ls-remote", url, "refs/heads/main", check=False).split("\t")[0]
+            if head == sha:
+                break
+            if time.time() > end:
+                say(f"not published: the remote's main is {head[:7] or 'unknown'}, never {sha[:7]}, after {WAIT_S} s")
+                shutil.rmtree(folder, ignore_errors=True)
+                return 1
+            time.sleep(5)
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(folder, tmp, dirs_exist_ok=True)
+            git("init", "-q", "-b", "drafts", cwd=tmp)
+            git("add", "-A", cwd=tmp)
+            git("-c", "user.name=study-kit", "-c", "user.email=study-kit@localhost", "commit", "-qm", f"Draft of {sha[:7]}", cwd=tmp)
+            r = subprocess.run(["git", "push", "-qf", url, "drafts"], cwd=tmp, capture_output=True, text=True)
+        shutil.rmtree(folder, ignore_errors=True)
+        say("published to drafts" if r.returncode == 0 else f"not published: git push said {r.stderr.strip()}")
+        return r.returncode
+
+
+def base_of(root: Path, remote: str, sha: str, rsha: str) -> str | None:
+    """The commit a push is compared with: the remote's, if known here; for a new branch the merge base with
+    <remote>/main; None (check everything) when neither exists."""
+    if rsha != ZERO and subprocess.run(["git", "cat-file", "-e", rsha], cwd=root, capture_output=True).returncode == 0:
+        return rsha
+    return git("merge-base", sha, f"refs/remotes/{remote}/main", cwd=root, check=False) or None
+
+
+def hook(argv: list[str], stdin=sys.stdin) -> int:
+    """The pre-push hook: argv is [remote name, url]; stdin has '<local ref> <sha> <remote ref> <sha>' lines."""
+    remote, url = argv[0], argv[1]
+    root = Path(git("rev-parse", "--show-toplevel"))
+    s = settings(config.load(root))
+    if s is None:
+        raise SystemExit("pre-push: the study-kit hook is installed but kit.toml has no [prepush]; add it or delete the hook")
+    gdir = Path(git("rev-parse", "--git-common-dir", cwd=root))
+    logs = (gdir if gdir.is_absolute() else root / gdir) / "studykit-prepush"
+    logs.mkdir(exist_ok=True)
+    runner = git("config", "--get", "studykit.runner", cwd=root, check=False)
+    for line in stdin.read().splitlines():
+        _, sha, rref, rsha = line.split()
+        if sha == ZERO or rref == "refs/heads/drafts" or not rref.startswith("refs/heads/"):
+            continue
+        base = base_of(root, remote, sha, rsha)
+        files = changed(base, sha, root) if base else None
+        if files is not None and (not files or only_skipped(files, s["skip"])):
+            print(f"pre-push: {rref[11:]} changes only {', '.join(s['skip'])}: no checks")
+            continue
+        log = logs / f"{sha}.log"
+        inner = [sys.executable, "-m", "studykit.prepush", "check", str(root), sha, str(log)]
+        cmd = shlex.split(runner) + inner if runner else inner
+        print(f"pre-push: checking {sha[:7]} for {rref[11:]} ({', '.join(s['checks'])})" + (f" under: {runner}" if runner else ""), flush=True)
+        t = time.time()
+        r = subprocess.run(cmd, cwd=root)
+        text = log.read_text() if log.exists() else ""
+        if r.returncode or "all checks passed" not in text:
+            tail = "\n".join(text.splitlines()[-30:]) or "(no log: the runner did not start the checks)"
+            raise SystemExit(f"{tail}\npre-push: refused (exit {r.returncode}); full log: {log}")
+        print(f"pre-push: {sha[:7]} passed in {time.time() - t:.0f} s")
+        if rref == "refs/heads/main" and s["drafts"]:
+            subprocess.Popen([sys.executable, "-m", "studykit.prepush", "publish", url, sha, str(log.with_suffix("")), str(logs / "drafts.log")],
+                             cwd=root, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print(f"pre-push: drafts publish once the remote's main is {sha[:7]} (log {logs / 'drafts.log'})")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    """`python -m studykit.prepush hook|check|publish|install|status ...`."""
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "hook":
+        return hook(rest)
+    if cmd == "check":
+        return run_checks(*rest)
+    if cmd == "publish":
+        return publish(*rest)
+    if cmd == "install":
+        return 0 if install() else 1
+    if cmd == "status":
+        cfg = config.load()
+        h = hook_path(cfg["root"])
+        print(f"[prepush]: {settings(cfg)}\nhook: {h} ({'ours' if h.exists() and MARK in h.read_text() else 'missing' if not h.exists() else 'not ours'})")
+        return 0
+    raise SystemExit(f"unknown command {cmd!r}; see --help")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

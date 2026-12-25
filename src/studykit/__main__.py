@@ -116,7 +116,11 @@ def bump(new=None):
 
 def sync():
     """Run before the tests (the `test` task), so a study picks up kit fixes when it is worked on.
-    The rules are copied by a fresh interpreter, which loads the newly installed kit."""
+    The rules are copied by a fresh interpreter, which loads the newly installed kit. The pre-push checks
+    are installed here too (studykit.prepush), so no one has to remember them."""
+    if not (os.environ.get("CI") or os.environ.get("STUDYKIT_FRESH")):
+        from . import prepush
+        prepush.install()
     if os.environ.get("STUDYKIT_NO_UPDATE") or os.environ.get("CI"):
         return
     new = latest(max_age=0)
@@ -149,4 +153,5 @@ if __name__ == "__main__":
      "xref": lambda: xref.main(sys.argv[2:]),
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
      "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),
-     "edits": lambda: sys.exit(edits.main(sys.argv[2:]))}[cmd]()
+     "edits": lambda: sys.exit(edits.main(sys.argv[2:])),
+     "hooks": lambda: sys.exit(__import__("studykit.prepush", fromlist=["main"]).main(sys.argv[2:] or ["status"]))}[cmd]()

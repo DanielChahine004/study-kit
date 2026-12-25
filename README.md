@@ -92,6 +92,17 @@ machine_paths_allow = []           # globs of tracked files allowed to name a ma
 machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # the default
 ```
 
+## Checks before each push
+
+With a `[prepush]` table in kit.toml, `python -m studykit sync` (run by the `test` task) installs a
+git pre-push hook. It tests the commit being pushed in a clean clone (nothing uncommitted comes
+along), runs the named pixi tasks there with this checkout's environments, and refuses the push if
+any fails, if an environment is missing or if the commit's pixi.lock differs from the checkout's.
+A push changing only `correspondence.md` or `plan/` runs nothing. After a push to main passes, the
+drafts it built are force-pushed as the one-commit `drafts` branch once the remote has the commit.
+`git config studykit.runner "<prefix>"` runs the checks under a job runner. Details in `prepush.py`;
+`python -m studykit hooks status` shows the hook. `git push --no-verify` skips the checks.
+
 ## Commands
 
 - `python -m studykit.overleaf init <project-id> [paper]`: once, after the first commit, adds the

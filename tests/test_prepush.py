@@ -1,0 +1,132 @@
+"""The pre-push checks (studykit.prepush) on a throwaway repository and a bare scratch remote."""
+import io
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from studykit import prepush
+
+PIXI = """[workspace]
+name = "t"
+[tasks]
+test = "test -f ok.txt && grep -q good ok.txt"
+[feature.paper.tasks]
+paper1-draft = "mkdir -p build/paper1-draft && cp ok.txt build/paper1-draft/draft.pdf"
+[environments]
+paper = ["paper"]
+"""
+KIT = """[prepush]
+checks = ["test", "paper1-draft"]
+drafts = ["paper1"]
+"""
+
+
+def sh(*a: str, cwd: Path) -> str:
+    """A command's output; a failure raises."""
+    return subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch) -> Path:
+    """A study repository with two passing checks, pushed to a bare scratch remote."""
+    r = tmp_path / "r"
+    r.mkdir()
+    sh("git", "init", "-q", "-b", "main", cwd=r)
+    (r / "pixi.toml").write_text(PIXI)
+    (r / "pixi.lock").write_text("lock\n")
+    (r / "kit.toml").write_text(KIT)
+    (r / "ok.txt").write_text("good\n")
+    (r / ".gitignore").write_text(".pixi/\n")
+    for env in ("default", "paper"):
+        (r / ".pixi" / "envs" / env / "bin").mkdir(parents=True)
+    sh("git", "add", "-A", cwd=r)
+    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one", cwd=r)
+    remote = tmp_path / "remote.git"
+    sh("git", "init", "-q", "--bare", "-b", "main", str(remote), cwd=tmp_path)
+    sh("git", "remote", "add", "origin", str(remote), cwd=r)
+    sh("git", "push", "-q", "--no-verify", "origin", "main", cwd=r)
+    sh("git", "fetch", "-q", "origin", cwd=r)
+    monkeypatch.chdir(r)
+    return r
+
+
+def commit(r: Path, name: str, text: str, msg: str) -> str:
+    """Write one file, commit it, return the commit."""
+    (r / name).parent.mkdir(parents=True, exist_ok=True)
+    (r / name).write_text(text)
+    sh("git", "add", "-A", cwd=r)
+    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg, cwd=r)
+    return sh("git", "rev-parse", "HEAD", cwd=r)
+
+
+def push_line(r: Path, sha: str) -> io.StringIO:
+    """The stdin line git gives the hook for a push of sha to main."""
+    old = sh("git", "rev-parse", "origin/main", cwd=r)
+    return io.StringIO(f"refs/heads/main {sha} refs/heads/main {old}\n")
+
+
+def test_install_needs_prepush_and_leaves_a_foreign_hook(repo):
+    assert prepush.install(repo, quiet=True)
+    h = repo / ".git" / "hooks" / "pre-push"
+    assert prepush.MARK in h.read_text() and h.stat().st_mode & 0o111
+    h.write_text("#!/bin/sh\necho mine\n")
+    assert not prepush.install(repo, quiet=True) and "mine" in h.read_text()
+    h.unlink()
+    (repo / "kit.toml").write_text("")
+    assert not prepush.install(repo, quiet=True) and not h.exists()
+
+
+def test_tasks_take_the_environment_of_their_feature(repo):
+    t = prepush.tasks(repo)
+    assert t["test"][1] == "default" and t["paper1-draft"][1] == "paper"
+
+
+def test_a_failing_check_refuses_and_a_clean_commit_passes(repo, tmp_path):
+    bad = commit(repo, "ok.txt", "wrong\n", "a wrong number")
+    with pytest.raises(SystemExit, match="refused"):
+        prepush.hook(["origin", str(tmp_path / "remote.git")], push_line(repo, bad))
+    assert "test failed" in (repo / ".git" / "studykit-prepush" / f"{bad}.log").read_text()
+    good = commit(repo, "ok.txt", "good\n", "fixed")
+    assert prepush.run_checks(str(repo), good, str(tmp_path / "g.log")) == 0
+    assert (tmp_path / "g" / "paper1" / "draft.pdf").exists()
+
+
+def test_the_pushed_commit_is_checked_not_the_working_tree(repo, tmp_path):
+    bad = commit(repo, "ok.txt", "wrong\n", "a wrong number")
+    (repo / "ok.txt").write_text("good\n")           # fixed on disk only, not committed
+    assert prepush.run_checks(str(repo), bad, str(tmp_path / "b.log")) != 0
+
+
+def test_a_lock_that_differs_from_the_environment_refuses(repo, tmp_path):
+    sha = commit(repo, "pixi.lock", "new lock\n", "deps")
+    (repo / "pixi.lock").write_text("lock\n")
+    assert prepush.run_checks(str(repo), sha, str(tmp_path / "l.log")) == 1
+    assert "pixi.lock" in (tmp_path / "l.log").read_text()
+
+
+def test_a_missing_environment_fails_loudly(repo, tmp_path):
+    sha = commit(repo, "ok.txt", "good\n\n", "x")
+    (repo / ".pixi" / "envs" / "paper" / "bin").rmdir()
+    with pytest.raises(SystemExit, match="pixi install -e paper"):
+        prepush.run_checks(str(repo), sha, str(tmp_path / "m.log"))
+
+
+def test_a_notes_only_push_runs_nothing(repo, tmp_path, capsys):
+    sha = commit(repo, "plan/notes.md", "x\n", "notes")
+    prepush.hook(["origin", str(tmp_path / "remote.git")], push_line(repo, sha))
+    assert "no checks" in capsys.readouterr().out
+    assert not (repo / ".git" / "studykit-prepush" / f"{sha}.log").exists()
+
+
+def test_publish_waits_for_main_then_pushes_the_drafts(repo, tmp_path, monkeypatch):
+    remote = tmp_path / "remote.git"
+    sha = commit(repo, "ok.txt", "good\n\n", "y")
+    assert prepush.run_checks(str(repo), sha, str(tmp_path / "p.log")) == 0
+    monkeypatch.setattr(prepush, "WAIT_S", 0)
+    assert prepush.publish(str(remote), sha, str(tmp_path / "p2"), str(tmp_path / "d.log")) == 1   # main is not there yet
+    assert "never" in (tmp_path / "d.log").read_text()
+    sh("git", "push", "-q", "--no-verify", "origin", "main", cwd=repo)
+    assert prepush.publish(str(remote), sha, str(tmp_path / "p"), str(tmp_path / "d.log")) == 0
+    assert sh("git", "log", "-1", "--format=%s", "drafts", cwd=remote) == f"Draft of {sha[:7]}"
+    assert "paper1/draft.pdf" in sh("git", "ls-tree", "-r", "--name-only", "drafts", cwd=remote)
