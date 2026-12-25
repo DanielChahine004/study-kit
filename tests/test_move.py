@@ -165,3 +165,15 @@ def test_pre_push_uses_the_clones_ref(study, tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", str(r / ".studykit" / first / "src"))     # as activation leaves it
     assert prepush.run_checks(str(r), sha, str(tmp_path / "c.log")) == 0, (tmp_path / "c.log").read_text()
     assert f"{r}/.studykit/{second}/src/studykit" in (tmp_path / "c.log").read_text()
+
+
+def test_sync_says_nothing_when_the_kits_files_are_current(study):
+    # slab's first `pixi run test` after the move printed "wrote report/writing-rules.md" with nothing to write
+    r, first, _ = study
+    assert move.move(first, r) == 0
+    rules = r / "report" / "writing-rules.md"
+    before = rules.stat().st_mtime_ns
+    env = {**prepush.clean_env(), "PYTHONPATH": str(r / ".studykit" / first / "src"), "STUDYKIT_MOVING": "1"}
+    out = subprocess.run([sys.executable, "-m", "studykit", "sync"], cwd=r, env={**env, "STUDYKIT_FRESH": "1"},
+                         capture_output=True, text=True, check=True).stdout
+    assert out == "" and rules.stat().st_mtime_ns == before

@@ -75,8 +75,10 @@ def copy_rules():
     cfg = config.load()
     dest = cfg["root"] / cfg["rules"]["copy"]
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(rules.core())
-    print(f"wrote {dest.relative_to(cfg['root'])} from study-kit v{__version__}")
+    core = rules.core()
+    if not dest.exists() or dest.read_text() != core:
+        dest.write_text(core)
+        print(f"wrote {dest.relative_to(cfg['root'])} from study-kit v{__version__}")
     if cfg["rules"].get("agent"):
         f = cfg["root"] / cfg["rules"]["agent"]
         old = f.read_text() if f.exists() else ""

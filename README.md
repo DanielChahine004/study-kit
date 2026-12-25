@@ -280,9 +280,12 @@ needed only the first time) and puts it on `PYTHONPATH` (`tools/studykit_fetch.p
 the files the kit writes (`tools/studykit_*`, `.gitignore`, the rules copy) in a temporary worktree, runs the pre-push
 checks on that commit and fast-forwards your branch. Uncommitted work elsewhere stays.
 
-**A repository still pinned in pixi.toml**, or new to the kit (add kit.toml first): run the same command with a kit
-checkout that has `move`, once: `PYTHONPATH=<kit>/src pixi run python -m studykit move vX.Y.Z`. For a pinned one it
-also drops the pin, adds the kit's dependencies, adds the activation and renews pixi.lock.
+**A repository still pinned in pixi.toml**: run the same command with a kit checkout that has `move`, once:
+`PYTHONPATH=<kit>/src pixi run python -m studykit move vX.Y.Z`. It also drops the pin, adds the kit's dependencies,
+adds the activation and renews pixi.lock.
+
+**A new repository**: add the two tables above, then `PYTHONPATH=<kit>/src python -m studykit sync` writes the kit's
+files (Python 3.11 or newer).
 
 `pixi run test` runs `studykit sync` first: it rewrites the kit's files if they differ and says when a release is out.
 It does neither in CI (`CI` set) or with `STUDYKIT_NO_UPDATE=1`.
