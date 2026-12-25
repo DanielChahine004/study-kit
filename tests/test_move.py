@@ -1,0 +1,167 @@
+"""`python -m studykit move REF` and the pre-push checks on a repository that names the kit in kit.toml.
+pixi is a stand-in: `lock` writes the dependency tables of pixi.toml to pixi.lock, `install` makes the folders."""
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+import kitremote
+from kitremote import commit_all, sh
+from studykit import move, prepush
+
+FAKE_PIXI = f"""#!{sys.executable}
+import sys, tomllib
+from pathlib import Path
+a = sys.argv[1:]
+m = Path(a[a.index("--manifest-path") + 1])
+if a[0] == "lock":
+    t = tomllib.loads(m.read_text())
+    (m.parent / "pixi.lock").write_text(repr((t.get("dependencies"), t.get("pypi-dependencies"))) + "\\n")
+elif a[0] == "install":
+    (m.parent / ".pixi" / "envs" / (a[a.index("-e") + 1] if "-e" in a else "default") / "bin").mkdir(parents=True, exist_ok=True)
+else:
+    sys.exit("fake pixi: " + a[0])
+"""
+SEE = f"{sys.executable} -c 'import studykit; print(studykit.__file__)'"
+PIXI = f"""[workspace]
+name = "t"
+
+[activation.env]
+A = "1"
+
+[dependencies]
+numpy = "<2"
+
+[pypi-dependencies]
+study-kit = {{ git = "https://example.invalid/study-kit.git", tag = "v1.27.1", extras = ["review"] }}
+other = "*"
+
+[tasks]
+kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
+test = "{SEE} && test -f ok.txt"
+"""
+
+
+@pytest.fixture
+def study(tmp_path: Path, monkeypatch):
+    """(repository, first kit commit, second kit commit): a study still pinning the kit in pixi.toml."""
+    for v in ("STUDYKIT_PATH", "STUDYKIT_NO_UPDATE", "CI"):
+        monkeypatch.delenv(v, raising=False)
+    url, first, second = kitremote.make(tmp_path)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "pixi").write_text(FAKE_PIXI)
+    (fake / "pixi").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}:/usr/bin:/bin")
+    for k in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{k}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "t@t")
+    r = tmp_path / "r"
+    r.mkdir()
+    sh("git", "init", "-q", "-b", "main", cwd=r)
+    (r / "pixi.toml").write_text(PIXI)
+    (r / "pixi.lock").write_text("old lock\n")
+    (r / "kit.toml").write_text(f'[prepush]\nchecks = ["test"]\n\n[kit]\nurl = "{url}"\n')
+    (r / "ok.txt").write_text("good\n")
+    (r / "notes.txt").write_text("notes\n")
+    (r / ".gitignore").write_text(".pixi/\n")
+    commit_all(r, "study")
+    (r / ".pixi" / "envs" / "default" / "bin").mkdir(parents=True)
+    monkeypatch.chdir(r)
+    return r, first, second
+
+
+def head(r: Path) -> str:
+    return sh("git", "rev-parse", "HEAD", cwd=r)
+
+
+def test_the_first_move_takes_the_kit_out_of_the_lock(study, capsys):
+    r, first, _ = study
+    base = head(r)
+    (r / "notes.txt").write_text("unfinished\n")                      # dirty, and not part of the move
+    (r / "draft.txt").write_text("untracked\n")
+    assert move.move(first, r) == 0
+    assert sh("git", "log", "--format=%s", f"{base}..HEAD", cwd=r) == f"study-kit {first}"
+    m = tomllib.loads((r / "pixi.toml").read_text())
+    assert set(m["pypi-dependencies"]) == {"other", "matplotlib", "pytest", "pyspellchecker", "pymupdf"}
+    assert m["pypi-dependencies"]["matplotlib"] == ">=3.8" and m["pypi-dependencies"]["pymupdf"] == ">=1.24"
+    assert m["activation"] == {"scripts": ["tools/studykit_activate.sh"], "env": {"A": "1"}}
+    assert m["tasks"]["kit-update"] == "python -m studykit move"
+    assert tomllib.loads((r / "kit.toml").read_text())["kit"]["version"] == first
+    assert (r / "pixi.lock").read_text() != "old lock\n"
+    assert ".studykit/" in (r / ".gitignore").read_text().splitlines()
+    assert (r / "tools" / "studykit_fetch.py").exists() and (r / "tools" / "studykit_activate.sh").exists()
+    assert (r / "report" / "writing-rules.md").exists()
+    assert sh("git", "status", "--porcelain", cwd=r).split("\n") == ["M notes.txt", "?? draft.txt"]
+    assert (r / "notes.txt").read_text() == "unfinished\n"
+    assert len(sh("git", "worktree", "list", cwd=r).splitlines()) == 1
+    assert sh("git", "branch", "--format=%(refname:short)", cwd=r) == "main"
+    assert prepush.passed(prepush.logs_dir(r) / f"{head(r)}.log")     # the later push only finds the pass
+
+
+def test_the_second_move_touches_kit_toml_and_synced_files_only(study):
+    r, first, second = study
+    assert move.move(first, r) == 0
+    lock = (r / "pixi.lock").read_bytes()
+    base = head(r)
+    assert move.move(second, r) == 0
+    assert sh("git", "diff", "--name-only", base, "HEAD", cwd=r).split() == ["kit.toml", "tools/studykit_fetch.py"]
+    assert (r / "pixi.lock").read_bytes() == lock
+    log = (prepush.logs_dir(r) / f"{head(r)}.log").read_text()
+    assert f".studykit/{second}/src/studykit" in log
+
+
+@pytest.mark.parametrize("name", ["kit.toml", ".gitignore"])
+def test_a_dirty_file_that_the_move_writes_refuses(study, name):
+    r, first, _ = study
+    base = head(r)
+    with open(r / name, "a") as f:
+        f.write("# mine\n")
+    with pytest.raises(SystemExit, match=f"(?s)uncommitted changes.*{name}"):
+        move.move(first, r)
+    assert head(r) == base and sh("git", "branch", "--format=%(refname:short)", cwd=r) == "main"
+
+
+def test_a_dirty_pixi_toml_stops_the_merge_and_says_so(study):
+    r, first, _ = study
+    base = head(r)
+    with open(r / "pixi.toml", "a") as f:
+        f.write("# mine\n")
+    with pytest.raises(SystemExit, match="git refused the merge"):
+        move.move(first, r)
+    assert head(r) == base and (r / "pixi.toml").read_text().endswith("# mine\n")
+
+
+def test_a_failing_check_moves_nothing(study):
+    r, first, _ = study
+    sh("git", "rm", "-q", "ok.txt", cwd=r)
+    base = commit_all(r, "no ok")
+    with pytest.raises(SystemExit, match="refused"):
+        move.move(first, r)
+    assert head(r) == base and sh("git", "status", "--porcelain", cwd=r) == ""
+    assert len(sh("git", "worktree", "list", cwd=r).splitlines()) == 1
+    assert sh("git", "branch", "--format=%(refname:short)", cwd=r) == "main"
+
+
+def test_a_branch_that_moved_on_keeps_the_move_on_its_own_branch(study, capsys):
+    r, first, _ = study
+    (r / "pixi.toml").write_text(PIXI.replace("test -f ok.txt", f"git -C {r} commit -q --allow-empty -m meanwhile"))
+    commit_all(r, "a check during which main moves")
+    assert move.move(first, r) == 0
+    assert f"git merge study-kit-{first}" in capsys.readouterr().out
+    assert sh("git", "log", "-1", "--format=%s", cwd=r) == "meanwhile"
+    assert sh("git", "log", "-1", "--format=%s", f"study-kit-{first}", cwd=r) == f"study-kit {first}"
+
+
+def test_pre_push_uses_the_clones_ref(study, tmp_path, monkeypatch):
+    r, first, second = study
+    assert move.move(first, r) == 0
+    text = (r / "kit.toml").read_text()
+    (r / "kit.toml").write_text(text.replace(first, second))
+    sha = commit_all(r, "kit two")
+    (r / "kit.toml").write_text(text)                                  # the checkout names the first
+    monkeypatch.setenv("PYTHONPATH", str(r / ".studykit" / first / "src"))     # as activation leaves it
+    assert prepush.run_checks(str(r), sha, str(tmp_path / "c.log")) == 0, (tmp_path / "c.log").read_text()
+    assert f"{r}/.studykit/{second}/src/studykit" in (tmp_path / "c.log").read_text()

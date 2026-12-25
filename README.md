@@ -50,17 +50,26 @@ repositories and the thesis hold the same rules and checks:
 ## Using it in a repository
 
 ```toml
-# pixi.toml
+# pixi.toml -- the kit is not a dependency (a release changes no pixi.lock); its own dependencies are
 [pypi-dependencies]
-study-kit = { git = "https://github.com/DanielChahine004/study-kit.git", tag = "v1.9.1" }
+matplotlib = ">=3.8"
+pytest = "*"
+pyspellchecker = "*"
+pymupdf = ">=1.24"       # only for `review`; numpy is needed too
+
+[activation]
+scripts = ["tools/studykit_activate.sh"]
 
 [tasks]
-kit-update = "python -m studykit bump && pixi install && pixi run python -m studykit rules"
+kit-update = "python -m studykit move"     # to the newest release
 test = "python -m studykit sync && pytest -q"
 ```
 
 ```toml
 # kit.toml, at the repository root
+[kit]
+version = "v1.28.0"       # a release tag, or a 40-hex commit to try `next`; `url` defaults to this repo
+
 [papers.paper]
 facts = "step3_outputs.facts"
 abstract_words = 300
@@ -96,7 +105,7 @@ machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "corresponde
 
 With a `[prepush]` table in kit.toml, `python -m studykit sync` (run by the `test` task) installs a
 git pre-push hook. It tests the commit being pushed in a clean clone (nothing uncommitted comes
-along), runs the named pixi tasks there with this checkout's environments, and refuses the push if
+along), runs the named pixi tasks there with this checkout's environments and the kit that commit's kit.toml names, and refuses the push if
 any fails, if an environment is missing or if the commit's pixi.lock differs from the checkout's.
 A push changing only `correspondence.md` or `plan/` runs nothing. After a push to main passes, the
 drafts it built are force-pushed as the one-commit `drafts` branch once the remote has the commit.
@@ -263,14 +272,20 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 from studykit.testing import *  # noqa: F401,F403
 ```
 
-The version is pinned, and `pixi run test` moves it: `studykit sync` runs first,
-and when a newer release is out (it asks GitHub on every run, under a second) it bumps the pin,
-installs, refreshes the rules copy (and the marked agent rules) and says to commit `pixi.toml`, `pixi.lock`
-and the copy, so the tests then run against the new kit. It never fails a run
-(offline it gives up after 3 s), and does nothing in CI (`CI` set), or with `STUDYKIT_NO_UPDATE=1`.
-Leave it out of a release or submission check, which should test the pinned
-kit as it is. `pixi run kit-update` does the same by hand, and every test run's
-header says which version it tested against.
+Every `pixi run` and `pixi shell` fetches the kit kit.toml names into `.studykit/<ref>` (git-ignored; the network is
+needed only the first time) and puts it on `PYTHONPATH` (`tools/studykit_fetch.py`). A failed fetch makes every
+`import studykit` raise the cause. `STUDYKIT_PATH=<kit checkout>/src` uses a local kit instead (not in pre-push checks).
+
+**Move to a release** (one command, one commit): `pixi run python -m studykit move vX.Y.Z`. It commits kit.toml and
+the files the kit writes (`tools/studykit_*`, `.gitignore`, the rules copy) in a temporary worktree, runs the pre-push
+checks on that commit and fast-forwards your branch. Uncommitted work elsewhere stays.
+
+**A repository still pinned in pixi.toml**, or new to the kit (add kit.toml first): run the same command with a kit
+checkout that has `move`, once: `PYTHONPATH=<kit>/src pixi run python -m studykit move vX.Y.Z`. For a pinned one it
+also drops the pin, adds the kit's dependencies, adds the activation and renews pixi.lock.
+
+`pixi run test` runs `studykit sync` first: it rewrites the kit's files if they differ and says when a release is out.
+It does neither in CI (`CI` set) or with `STUDYKIT_NO_UPDATE=1`.
 A repository relaxes a check in `kit.toml`, never by editing the kit.
 
 ## AI disclosure check
@@ -298,7 +313,7 @@ resolves, and the supplement's tables (and figures) stand in the order the main 
 
 ## Releasing
 
-`python tools/release.py X.Y.Z` (from an environment with pytest, e.g. a project's: `PYTHONPATH=src <project>/.pixi/envs/default/bin/python tools/release.py X.Y.Z`) sets the version, runs the kit's tests, commits, tags and pushes. It allows at most one release a day; a fix for a fault that refuses projects' pushes passes `--blocks-push "the fault"`. Work between releases goes on the `next` branch and is tried in slab only. Announce a release only to the projects it affects, saying whether they need it now or can skip it.
+`python tools/release.py X.Y.Z` (from an environment with pytest, e.g. a project's: `PYTHONPATH=src <project>/.pixi/envs/default/bin/python tools/release.py X.Y.Z`) sets the version, runs the kit's tests, commits, tags and pushes. It allows at most one release a day; a fix for a fault that refuses projects' pushes passes `--blocks-push "the fault"`. Work between releases goes on the `next` branch and is tried in slab only (`move <commit>`). A project takes a release with `python -m studykit move vX.Y.Z`. Announce a release only to the projects it affects, saying whether they need it now or can skip it.
 
 ## Paper claim check (multi-agent workflow)
 

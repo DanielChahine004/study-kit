@@ -17,7 +17,7 @@ Flow of one push (git calls .git/hooks/pre-push with the remote, and one line pe
    remote's commit (or since <remote>/main, for a new branch). Only `skip` files: nothing runs.
 2. The commit is cloned into a temporary folder (nothing uncommitted or ignored comes along) and each
    check task runs there, with the task's command from pixi.toml and its environment's PATH from this
-   checkout's .pixi/envs/<env>. A missing environment, a pixi.lock in the commit that differs from the
+   checkout's .pixi/envs/<env>, and the kit that the commit's kit.toml names (studykit.fetch). A missing environment, a pixi.lock in the commit that differs from the
    checkout's, or any failed task refuses the push, naming the cause; the log is kept in
    <git dir>/studykit-prepush/<commit>.log. A commit whose log already ends in a pass (from an earlier
    push or from `precheck`) is not checked again.
@@ -39,7 +39,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import config
+from . import config, fetch
 
 ZERO = "0" * 40
 MARK = "# installed by study-kit (python -m studykit hooks install)"
@@ -188,6 +188,23 @@ def env_path(root: Path, env: str) -> Path:
     return d
 
 
+def kit_env(env: dict, clone: Path, root: Path) -> dict:
+    """env set to import the kit the clone's kit.toml names (from root's cache), and no other: the pushing
+    shell's activation points at the checkout's kit, which may differ. A commit that names none (it pins
+    the kit in pixi.toml) gets neither variable."""
+    keep = [d for d in env.get("PYTHONPATH", "").split(os.pathsep) if d and not (Path(d) / "studykit").is_dir()]
+    env = {k: v for k, v in env.items() if k not in ("PYTHONPATH", "STUDYKIT_PATH")
+           and not (k == "PYTEST_PLUGINS" and v == "studykit.plugin")}
+    table = config.load(clone).get("kit", {})
+    if "version" in table:
+        src = fetch.kit_path(root, fetch.kit_ref(clone), table.get("url", fetch.URL), override=False)
+        keep.insert(0, str(src))
+        env["PYTEST_PLUGINS"] = "studykit.plugin"
+    if keep:
+        env["PYTHONPATH"] = os.pathsep.join(keep)
+    return env
+
+
 def run_checks(root: str, sha: str, log: str) -> int:
     """Run the [prepush] checks on commit sha in a clean clone; the drafts' PDFs are copied beside the log.
     Returns 0 when all pass. Everything goes to log."""
@@ -211,13 +228,14 @@ def run_checks(root: str, sha: str, log: str) -> int:
             return 1
         try:
             todo = expand(s["checks"], table)
-        except SystemExit as e:
+            base_env = kit_env(clean_env(), clone, root)
+        except (SystemExit, fetch.KitError) as e:
             say(f"refused: {e}")
             return 1
         for name in todo:
             cmd, env, _ = table[name]
             prefix = env_path(root, env)
-            e = {**clean_env(), "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
+            e = {**base_env, "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
                  "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone),
                  # the user's caches stay (Tectonic's bundle: without it each draft downloads it again, minutes)
                  "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")}

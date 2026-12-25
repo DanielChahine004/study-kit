@@ -1,5 +1,8 @@
 """A repository's study-kit settings: kit.toml at its root.
 
+    [kit]                                 # the kit used here (studykit.fetch); `python -m studykit move` sets it
+    version = "v1.28.0"                   # a release tag or a 40-hex commit
+
     [papers.paper1]                       # one table per writeup, by name
     facts = "step3_outputs.facts1"        # its facts module (studykit.sources); none for claims only
     dir = "paper1"                        # its folder, if not the name (a thesis: "src/thesis")

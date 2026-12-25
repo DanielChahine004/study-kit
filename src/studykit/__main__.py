@@ -9,9 +9,12 @@ python -m studykit reflow [--check] [paths]   one line per prose paragraph, as O
                               every paper's sections/*.tex); --check changes nothing and exits 1 if a file would change
 python -m studykit register [paper] [--out DIR]   the register report, DIR/register-<paper>.md (default report/):
                               hits of R1, R4, R5, R6, the lexical tics and history wording, for a reader to judge
-python -m studykit sync       before the tests: move to a newer release if one is out (asks GitHub
-                              every run, under a second); never fails, and does nothing offline, in CI,
-                              or with STUDYKIT_NO_UPDATE=1
+python -m studykit move [REF]   move to the kit's tag or commit REF (default: the newest release): one
+                              commit, checked, and no pixi.lock change once kit.toml names the kit (see move.py)
+python -m studykit sync       before the tests. kit.toml names the kit: write the files the kit keeps in the
+                              repository (activation, .gitignore, rules copy) and say when a release is out.
+                              Still pinned in pixi.toml: move the pin to a newer release. Never fails, and
+                              updates nothing offline, in CI, or with STUDYKIT_NO_UPDATE=1
 python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
 python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
@@ -27,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from studykit import REPO, __version__, config, edits, feedback, purpose, reflow, register, rules, snapshot, xref
+from studykit import REPO, __version__, config, edits, feedback, move, purpose, reflow, register, rules, snapshot, xref
 
 CACHE = Path.home() / ".cache" / "study-kit" / "latest.json"
 
@@ -54,11 +57,17 @@ def latest(max_age=86400):
     return tag
 
 
+def pinned_in_kit_toml():
+    """True when kit.toml names the kit (studykit.fetch), not pixi.toml."""
+    return "version" in config.load().get("kit", {})
+
+
 def status_line():
     new = latest()
     mine = "v" + __version__
     if newer(new):
-        return f"study-kit {mine}; {new} is out: pixi run kit-update"
+        how = f"pixi run python -m studykit move {new}" if pinned_in_kit_toml() else "pixi run kit-update"
+        return f"study-kit {mine}; {new} is out: {how}"
     return f"study-kit {mine}" + ("" if new else " (could not check for a newer one)")
 
 
@@ -102,6 +111,8 @@ def newer(tag):
 
 
 def bump(new=None):
+    if pinned_in_kit_toml():
+        sys.exit("kit.toml names the kit here: pixi run python -m studykit move [vX.Y.Z]")
     new = new or latest(max_age=0)
     if not new:
         sys.exit("could not reach GitHub for the newest study-kit release")
@@ -123,8 +134,19 @@ def sync():
         prepush.install()
     if os.environ.get("STUDYKIT_NO_UPDATE") or os.environ.get("CI"):
         return
+    pinned = pinned_in_kit_toml()
+    if pinned:
+        wrote = move.write_files(config.root())
+        copy_rules()
+        if os.environ.get("STUDYKIT_MOVING"):
+            return
+        for f in wrote:
+            print(f"study-kit: wrote {f}; commit it")
     new = latest(max_age=0)
     if not newer(new):
+        return
+    if pinned:           # moving makes a commit, so it is the user's command, not the tests'
+        print(status_line())
         return
     try:
         bump(new)
@@ -151,6 +173,7 @@ if __name__ == "__main__":
      "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
      "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:]),
      "xref": lambda: xref.main(sys.argv[2:]),
+     "move": lambda: sys.exit(move.main(sys.argv[2:])),
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
      "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),
      "edits": lambda: sys.exit(edits.main(sys.argv[2:])),

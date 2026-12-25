@@ -1,0 +1,105 @@
+"""The kit fetched by tag or commit into a repository's .studykit cache (studykit.fetch)."""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import kitremote
+from studykit import fetch
+
+
+@pytest.fixture
+def study(tmp_path: Path, monkeypatch):
+    """(repository root, first commit, second commit) with kit.toml pointing at a local bare kit."""
+    monkeypatch.delenv("STUDYKIT_PATH", raising=False)
+    url, first, second = kitremote.make(tmp_path)
+    root = tmp_path / "study"
+    root.mkdir()
+    (root / "kit.toml").write_text(f'[kit]\nversion = "v9.0.0"\nurl = "{url}"\n')
+    return root, first, second
+
+
+def test_kit_ref_reads_kit_toml_and_refuses_other_names(study):
+    root, first, _ = study
+    assert fetch.kit_ref(root) == "v9.0.0"
+    for bad in ("main", "v1.2", first[:12]):
+        (root / "kit.toml").write_text(f'[kit]\nversion = "{bad}"\n')
+        with pytest.raises(fetch.KitError, match="kit.toml"):
+            fetch.kit_ref(root)
+    (root / "kit.toml").write_text("")
+    with pytest.raises(fetch.KitError, match=r"\[kit\] version"):
+        fetch.kit_ref(root)
+
+
+def test_fetch_by_tag_and_by_commit(study):
+    root, first, second = study
+    tag = fetch.kit_path(root, "v9.0.0")
+    assert tag == root / ".studykit" / "v9.0.0" / "src" and (tag / "studykit" / "__init__.py").exists()
+    assert "second release" not in (tag / "studykit" / "fetch.py").read_text()
+    assert "second release" in (fetch.kit_path(root, second) / "studykit" / "fetch.py").read_text()
+    shutil.rmtree(Path((root / "kit.toml").read_text().split('url = "file://')[1].split('"')[0]))
+    assert fetch.kit_path(root, "v9.0.0") == tag          # cached: the remote is not asked again
+
+
+def test_a_half_fetch_is_not_used(study, monkeypatch):
+    root, first, _ = study
+    real = fetch._git
+
+    def dies_midway(args, cwd):
+        if args[0] == "checkout":
+            (Path(cwd) / "src" / "studykit").mkdir(parents=True)
+            (Path(cwd) / "src" / "studykit" / "__init__.py").write_text("half")
+            raise fetch.KitError("killed")
+        return real(args, cwd)
+
+    monkeypatch.setattr(fetch, "_git", dies_midway)
+    with pytest.raises(fetch.KitError):
+        fetch.kit_path(root, first)
+    assert not (root / ".studykit" / first).exists()
+    monkeypatch.setattr(fetch, "_git", real)
+    assert "half" != (fetch.kit_path(root, first) / "studykit" / "__init__.py").read_text()
+
+
+def test_a_failed_fetch_names_ref_url_and_gits_message(study):
+    root, _, _ = study
+    with pytest.raises(fetch.KitError) as e:
+        fetch.kit_path(root, "v1.0.0")
+    assert "v1.0.0" in str(e.value) and "kit.git" in str(e.value) and "couldn't find remote ref" in str(e.value)
+
+
+def test_studykit_path_overrides_the_fetch(study, monkeypatch, tmp_path):
+    root, _, _ = study
+    dev = tmp_path / "kitwork" / "src"
+    monkeypatch.setenv("STUDYKIT_PATH", str(dev))
+    assert fetch.kit_path(root, "v1.0.0") == dev and not (root / ".studykit").exists()
+    monkeypatch.setenv("STUDYKIT_PATH", str(tmp_path / "nowhere"))
+    with pytest.raises(fetch.KitError, match="STUDYKIT_PATH"):
+        fetch.kit_path(root, "v1.0.0")
+
+
+def activated(root: Path, then: str) -> subprocess.CompletedProcess:
+    """Run `then` in a shell that evaluated the standalone script's output."""
+    (root / "tools").mkdir(exist_ok=True)
+    shutil.copy(fetch.__file__, root / "tools" / "studykit_fetch.py")
+    cmd = f'eval "$({sys.executable} tools/studykit_fetch.py)"; {then}'
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(root)}
+    return subprocess.run(["bash", "-c", cmd], cwd=root, env=env, capture_output=True, text=True)
+
+
+def test_the_script_exports_the_kit_and_its_pytest_plugin(study):
+    root, _, _ = study
+    r = activated(root, f'echo "$PYTEST_PLUGINS|$PYTHONPATH"; {sys.executable} -c "import studykit; print(studykit.__file__)"')
+    assert r.returncode == 0, r.stderr
+    env, where = r.stdout.split()
+    assert env == f"studykit.plugin|{root}/.studykit/v9.0.0/src"       # no trailing ':' (that is the cwd)
+    assert where.startswith(f"{root}/.studykit/v9.0.0/src/")
+
+
+def test_the_script_on_failure_makes_every_import_fail_with_the_cause(study):
+    root, _, _ = study
+    (root / "kit.toml").write_text((root / "kit.toml").read_text().replace("v9.0.0", "v1.0.0"))
+    r = activated(root, f'{sys.executable} -c "import studykit"')
+    assert r.returncode != 0
+    assert r.stderr.count("v1.0.0") >= 2 and "couldn't find remote ref" in r.stderr.split("Traceback")[1]
