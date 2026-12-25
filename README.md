@@ -276,9 +276,11 @@ Every `pixi run` and `pixi shell` fetches the kit kit.toml names into `.studykit
 needed only the first time) and puts it on `PYTHONPATH` (`tools/studykit_fetch.py`). A failed fetch makes every
 `import studykit` raise the cause. `STUDYKIT_PATH=<kit checkout>/src` uses a local kit instead (not in pre-push checks).
 
-**Move to a release** (one command, one commit): `pixi run python -m studykit move vX.Y.Z`. It commits kit.toml and
-the files the kit writes (`tools/studykit_*`, `.gitignore`, the rules copy) in a temporary worktree, runs the pre-push
-checks on that commit and fast-forwards your branch. Uncommitted work elsewhere stays.
+**Move to a release** (one command, one commit): `pixi run python -m studykit move vX.Y.Z`. It commits kit.toml (the
+tag and its commit: a tag that moves is then refused) and the files the kit writes (`tools/studykit_*`, `.gitignore`,
+the rules copy) in a temporary worktree, runs the pre-push checks on that commit and fast-forwards your branch.
+When the new kit needs more or newer dependencies, the commit also changes pixi.toml and pixi.lock. Uncommitted work
+elsewhere stays. It needs a committed pixi.lock.
 
 **A repository still pinned in pixi.toml**: run the same command with a kit checkout that has `move`, once:
 `PYTHONPATH=<kit>/src pixi run python -m studykit move vX.Y.Z`. It also drops the pin, adds the kit's dependencies,

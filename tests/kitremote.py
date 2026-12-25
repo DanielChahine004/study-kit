@@ -18,6 +18,16 @@ def commit_all(r: Path, msg: str) -> str:
     return sh("git", "rev-parse", "HEAD", cwd=r)
 
 
+def publish(tmp: Path, name: str, edit) -> str:
+    """Commit `edit` (of one file's text) on top of the remote's kit; return the commit."""
+    w = tmp / "kitwork"
+    f = w / name
+    f.write_text(edit(f.read_text()))
+    sha = commit_all(w, "next")
+    sh("git", "push", "-q", "--force", "--tags", str(tmp / "kit.git"), "HEAD:main", cwd=w)
+    return sha
+
+
 def make(tmp: Path) -> tuple[str, str, str]:
     """(url, first commit, second commit): the first is tagged v9.0.0; the second changes fetch.py."""
     work, bare = tmp / "kitwork", tmp / "kit.git"

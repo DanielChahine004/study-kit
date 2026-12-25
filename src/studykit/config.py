@@ -2,6 +2,7 @@
 
     [kit]                                 # the kit used here (studykit.fetch); `python -m studykit move` sets it
     version = "v1.28.0"                   # a release tag or a 40-hex commit
+    commit = "<40-hex>"                   # written by `move` for a tag; fetching another commit is refused
 
     [papers.paper1]                       # one table per writeup, by name
     facts = "step3_outputs.facts1"        # its facts module (studykit.sources); none for claims only

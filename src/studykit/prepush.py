@@ -197,7 +197,8 @@ def kit_env(env: dict, clone: Path, root: Path) -> dict:
            and not (k == "PYTEST_PLUGINS" and v == "studykit.plugin")}
     table = config.load(clone).get("kit", {})
     if "version" in table:
-        src = fetch.kit_path(root, fetch.kit_ref(clone), table.get("url", fetch.URL), override=False)
+        src = fetch.kit_path(root, fetch.kit_ref(clone), table.get("url", fetch.URL), override=False,
+                             commit=table.get("commit", ""))
         keep.insert(0, str(src))
         env["PYTEST_PLUGINS"] = "studykit.plugin"
     if keep:
