@@ -232,6 +232,11 @@ def comment_items(threads, ranges, docs, files):
     return items
 
 
+# words for our own writing rules, checks and tools, which a reviewer on Overleaf never sees
+INSIDE_TALK = re.compile(r"\b(?:(?:our|the) (?:style|writing) (?:rules?|guide)|style rules?|writing rules?|study-?kit|"
+                         r"paper ?store|linter|lint|the (?:kit|checks?)|correspondence\.md|claude|agent)\b", re.I)
+
+
 def with_drafts(items, drafts):
     """Each comment item gains its draft (a fix also its change); drafts naming no open item raise."""
     ids = {it["id"] for it in items}
@@ -246,6 +251,9 @@ def with_drafts(items, drafts):
             raise SystemExit(f"{it['id']}: drafts are for comments only")
         if d.get("kind") not in ("fix", "structural", "reply"):
             raise SystemExit(f"{it['id']}: draft kind must be fix, structural or reply, not {d.get('kind')!r}")
+        inside = INSIDE_TALK.search(d.get("reply", ""))
+        if inside:      # the reviewer sees only Overleaf: a reply answers the point, never our own process
+            raise SystemExit(f"{it['id']}: the reply mentions our own process ({inside.group(0)!r}); answer the point only")
         if d["kind"] == "fix":
             if not d.get("old") or "new" not in d:
                 raise SystemExit(f"{it['id']}: a fix needs old and new")

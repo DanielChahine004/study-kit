@@ -95,3 +95,13 @@ def test_place_keeps_the_pdf_words_at_the_boxes(tmp_path):
     lost = review.place(items, tmp_path / "t.pdf", tmp_path)
     assert lost == ["s-2"] and items[0]["page"] == 1 and items[0]["quote"] == "the bound falls fast here"
     assert items[1]["quote"] == ""
+
+
+def test_a_reply_never_mentions_our_own_process():
+    # the real slip of 24 Dec 2026: a drafted reply told the supervisor about our style rules
+    item = [{"id": "c-1", "kind": "comment"}]
+    bad = {"c-1": {"kind": "reply", "reply": "The error. I also replaced the dash with a comma, since our style rules avoid dashes in prose."}}
+    with pytest.raises(SystemExit, match="our own process"):
+        review.with_drafts(item, bad)
+    ok = {"c-1": {"kind": "reply", "reply": "Good catch, it's the error."}}
+    assert review.with_drafts([{"id": "c-1", "kind": "comment"}], ok)[0]["draft"]["reply"].startswith("Good")
