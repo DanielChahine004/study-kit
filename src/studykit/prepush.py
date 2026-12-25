@@ -10,6 +10,8 @@ failure refuses the push. After a push to main passes, the drafts it built are p
     python -m studykit hooks install            # also done by `python -m studykit sync` (the test task)
     python -m studykit hooks status
 
+    python -m studykit hooks precheck           # check HEAD now; the push then only finds the pass
+
 Flow of one push (git calls .git/hooks/pre-push with the remote, and one line per ref on stdin):
 1. For each branch pushed (deletions and the drafts branch excepted), the files changed since the
    remote's commit (or since <remote>/main, for a new branch). Only `skip` files: nothing runs.
@@ -17,7 +19,8 @@ Flow of one push (git calls .git/hooks/pre-push with the remote, and one line pe
    check task runs there, with the task's command from pixi.toml and its environment's PATH from this
    checkout's .pixi/envs/<env>. A missing environment, a pixi.lock in the commit that differs from the
    checkout's, or any failed task refuses the push, naming the cause; the log is kept in
-   <git dir>/studykit-prepush/<commit>.log.
+   <git dir>/studykit-prepush/<commit>.log. A commit whose log already ends in a pass (from an earlier
+   push or from `precheck`) is not checked again.
 3. `git config studykit.runner "<prefix>"` runs step 2 under a job runner, e.g.
    "job run --step none --eta 5m --queue --check --wait --why 'pre-push checks' --". Unset, step 2
    runs directly. A runner that refuses or fails refuses the push.
@@ -245,6 +248,49 @@ def base_of(root: Path, remote: str, sha: str, rsha: str) -> str | None:
     return git("merge-base", sha, f"refs/remotes/{remote}/main", cwd=root, check=False) or None
 
 
+def passed(log: Path) -> bool:
+    """True when the log of a commit's checks ends in a pass. The checks ran on a clean clone of that commit
+    (pixi.lock and kit.toml included, and the lock had to match this checkout's), so a pass holds for it."""
+    return log.exists() and log.read_text().rstrip().endswith("all checks passed")
+
+
+def logs_dir(root: Path) -> Path:
+    gdir = Path(git("rev-parse", "--git-common-dir", cwd=root))
+    d = (gdir if gdir.is_absolute() else root / gdir) / "studykit-prepush"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def check_commit(root: Path, sha: str, log: Path, runner: str, s: dict, what: str) -> None:
+    """Run the checks on commit sha (under the runner, if set); raise naming the cause when they fail."""
+    inner = [sys.executable, "-m", "studykit.prepush", "check", str(root), sha, str(log)]
+    cmd = shlex.split(runner) + inner if runner else inner
+    print(f"pre-push: checking {sha[:7]} for {what} ({', '.join(s['checks'])})" + (f" under: {runner}" if runner else ""), flush=True)
+    r = subprocess.run(cmd, cwd=root)
+    text = log.read_text() if log.exists() else ""
+    if r.returncode or not passed(log):
+        tail = "\n".join(text.splitlines()[-30:]) or "(no log: the runner did not start the checks)"
+        raise SystemExit(f"{tail}\npre-push: refused (exit {r.returncode}); full log: {log}")
+
+
+def precheck(root: Path | None = None) -> int:
+    """Check HEAD now, before the push, so the push itself only finds the pass (GitHub drops an SSH
+    connection that the hook holds open for minutes while a job queue waits for memory)."""
+    root = Path(root or git("rev-parse", "--show-toplevel"))
+    s = settings(config.load(root))
+    if s is None:
+        raise SystemExit("kit.toml has no [prepush]")
+    sha = git("rev-parse", "HEAD", cwd=root)
+    log = logs_dir(root) / f"{sha}.log"
+    if passed(log):
+        print(f"precheck: {sha[:7]} already passed (log {log})")
+        return 0
+    t = time.time()
+    check_commit(root, sha, log, git("config", "--get", "studykit.runner", cwd=root, check=False), s, "HEAD")
+    print(f"precheck: {sha[:7]} passed in {time.time() - t:.0f} s; `git push` now only finds the pass")
+    return 0
+
+
 def hook(argv: list[str], stdin=sys.stdin) -> int:
     """The pre-push hook: argv is [remote name, url]; stdin has '<local ref> <sha> <remote ref> <sha>' lines."""
     remote, url = argv[0], argv[1]
@@ -252,9 +298,7 @@ def hook(argv: list[str], stdin=sys.stdin) -> int:
     s = settings(config.load(root))
     if s is None:
         raise SystemExit("pre-push: the study-kit hook is installed but kit.toml has no [prepush]; add it or delete the hook")
-    gdir = Path(git("rev-parse", "--git-common-dir", cwd=root))
-    logs = (gdir if gdir.is_absolute() else root / gdir) / "studykit-prepush"
-    logs.mkdir(exist_ok=True)
+    logs = logs_dir(root)
     runner = git("config", "--get", "studykit.runner", cwd=root, check=False)
     for line in stdin.read().splitlines():
         _, sha, rref, rsha = line.split()
@@ -266,16 +310,12 @@ def hook(argv: list[str], stdin=sys.stdin) -> int:
             print(f"pre-push: {rref[11:]} changes only {', '.join(s['skip'])}: no checks")
             continue
         log = logs / f"{sha}.log"
-        inner = [sys.executable, "-m", "studykit.prepush", "check", str(root), sha, str(log)]
-        cmd = shlex.split(runner) + inner if runner else inner
-        print(f"pre-push: checking {sha[:7]} for {rref[11:]} ({', '.join(s['checks'])})" + (f" under: {runner}" if runner else ""), flush=True)
-        t = time.time()
-        r = subprocess.run(cmd, cwd=root)
-        text = log.read_text() if log.exists() else ""
-        if r.returncode or "all checks passed" not in text:
-            tail = "\n".join(text.splitlines()[-30:]) or "(no log: the runner did not start the checks)"
-            raise SystemExit(f"{tail}\npre-push: refused (exit {r.returncode}); full log: {log}")
-        print(f"pre-push: {sha[:7]} passed in {time.time() - t:.0f} s")
+        if passed(log):
+            print(f"pre-push: {sha[:7]} already passed (log {log}): not checked again")
+        else:
+            t = time.time()
+            check_commit(root, sha, log, runner, s, rref[11:])
+            print(f"pre-push: {sha[:7]} passed in {time.time() - t:.0f} s")
         if rref == "refs/heads/main" and s["drafts"]:
             subprocess.Popen([sys.executable, "-m", "studykit.prepush", "publish", url, sha, str(log.with_suffix("")), str(logs / "drafts.log")],
                              cwd=root, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -284,13 +324,15 @@ def hook(argv: list[str], stdin=sys.stdin) -> int:
 
 
 def main(argv: list[str]) -> int:
-    """`python -m studykit.prepush hook|check|publish|install|status ...`."""
+    """`python -m studykit.prepush hook|precheck|check|publish|install|status ...`."""
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
     cmd, rest = argv[0], argv[1:]
     if cmd == "hook":
         return hook(rest)
+    if cmd == "precheck":
+        return precheck()
     if cmd == "check":
         return run_checks(*rest)
     if cmd == "publish":

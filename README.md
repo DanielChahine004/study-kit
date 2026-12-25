@@ -101,7 +101,7 @@ any fails, if an environment is missing or if the commit's pixi.lock differs fro
 A push changing only `correspondence.md` or `plan/` runs nothing. After a push to main passes, the
 drafts it built are force-pushed as the one-commit `drafts` branch once the remote has the commit.
 `git config studykit.runner "<prefix>"` runs the checks under a job runner. Details in `prepush.py`;
-`python -m studykit hooks status` shows the hook. `git push --no-verify` skips the checks.
+`python -m studykit hooks status` shows the hook. `python -m studykit hooks precheck` (or a `precheck` pixi task) checks HEAD before you push; a commit that already passed is not checked again, so the push takes seconds and GitHub does not drop the connection while a job queue waits. `git push --no-verify` skips the checks.
 
 ## Commands
 

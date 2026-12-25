@@ -150,3 +150,21 @@ def test_the_hook_refuses_loudly_without_pixi(repo, tmp_path):
     r = subprocess.run([str(repo / ".git" / "hooks" / "pre-push"), "origin", "x"], cwd=repo, env=env,
                        input="", capture_output=True, text=True)
     assert r.returncode == 1 and "no pixi" in r.stderr
+
+
+def test_precheck_records_a_pass_that_the_push_reuses(repo, tmp_path, capsys, monkeypatch):
+    # Fast QMD, 26 Dec 2026: a check waiting minutes in the job queue during the push lost GitHub's SSH connection
+    line = lambda sha: io.StringIO(f"refs/heads/topic {sha} refs/heads/topic {'0' * 40}\n")
+    bad = commit(repo, "ok.txt", "wrong\n", "a wrong number")
+    with pytest.raises(SystemExit, match="refused"):
+        prepush.precheck(repo)
+    with pytest.raises(SystemExit, match="refused"):          # a failed check leaves no pass: the push checks again
+        prepush.hook(["origin", str(tmp_path / "remote.git")], line(bad))
+    good = commit(repo, "ok.txt", "good\nmore\n", "fixed")
+    assert prepush.precheck(repo) == 0
+    monkeypatch.setattr(prepush, "check_commit", lambda *a: pytest.fail("a commit that passed was checked again"))
+    prepush.hook(["origin", str(tmp_path / "remote.git")], line(good))
+    assert "already passed" in capsys.readouterr().out
+    log = repo / ".git" / "studykit-prepush" / f"{good}.log"
+    log.write_text(log.read_text().replace("all checks passed", ""))      # a partial log is no pass
+    assert not prepush.passed(log)
