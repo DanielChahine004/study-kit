@@ -156,7 +156,9 @@ def run_checks(root: str, sha: str, log: str) -> int:
             cmd, env = table[name]
             prefix = env_path(root, env)
             e = {**os.environ, "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
-                 "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone)}
+                 "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone),
+                 # the user's caches stay (Tectonic's bundle: without it each draft downloads it again, minutes)
+                 "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")}
             e.pop("PAPERSTORE", None)
             say(f"== {name} ({env}): {cmd}")
             t = time.time()
