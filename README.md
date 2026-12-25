@@ -298,10 +298,7 @@ resolves, and the supplement's tables (and figures) stand in the order the main 
 
 ## Releasing
 
-Run the kit's own tests first: from a repository with an environment with pytest, e.g.
-`cd <a repository that uses the kit> && KIT=<path to this checkout> && PYTHONPATH=$KIT/src STUDYKIT_NO_UPDATE=1 pixi run python -m pytest -q $KIT/tests --rootdir $KIT -c /dev/null`
-Then edit, bump `version` in `pyproject.toml` and `src/studykit/__init__.py`, commit,
-tag `vX.Y.Z`, push the tag.
+`python tools/release.py X.Y.Z` (from an environment with pytest, e.g. a project's: `PYTHONPATH=src <project>/.pixi/envs/default/bin/python tools/release.py X.Y.Z`) sets the version, runs the kit's tests, commits, tags and pushes. It allows at most one release a day; a fix for a fault that refuses projects' pushes passes `--blocks-push "the fault"`. Work between releases goes on the `next` branch and is tried in slab only. Announce a release only to the projects it affects, saying whether they need it now or can skip it.
 
 ## Paper claim check (multi-agent workflow)
 
