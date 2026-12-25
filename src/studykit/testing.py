@@ -42,6 +42,7 @@ editing the kit.
             (command in `[fresh_clone] command`)
 """
 import fnmatch
+import functools
 import json
 import importlib
 import os
@@ -123,7 +124,7 @@ def referred(texts):
 @pytest.mark.parametrize("paper", [p for p in PAPERS if "facts" in _CFG["papers"][p]], **_ids)
 def test_sources_are_current(paper):
     from studykit import sources as S
-    assert (ROOT / config.paper_dir(paper, _CFG) / "sources.tex").read_text() == S.render_tex(paper, S.facts(paper)), \
+    assert (ROOT / config.paper_dir(paper, _CFG) / "sources.tex").read_text() == S.render_tex(paper, _facts(paper)), \
         f"{paper}/sources.tex is stale: run step3_outputs/sources.py {paper}"
 
 
@@ -132,7 +133,7 @@ def test_every_fact_and_claim_holds(paper):
     """Every \\fact is defined and used, and every \\claim names a real, undisputed annotation
     whose paper is in the bibliography and whose value its sentence states."""
     from studykit import sources as S
-    problems, _ = S.check(paper, S.facts(paper))
+    problems, _ = S.check(paper, _facts(paper))
     assert not problems, "\n".join(problems)
 
 
@@ -619,6 +620,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+@functools.cache
+def _facts(paper):
+    """The paper's facts, computed once per test session: every fact recomputes from the study's results
+    (about 6 s for slab's paper 1), and these tests only read them."""
+    from studykit import sources as S
+    return S.facts(paper)
+
+
 def _tables_module(paper):
     return importlib.import_module(_CFG["papers"][paper]["tables"])
 
@@ -647,7 +656,7 @@ def _manuscript(paper):
                       *(f.read_text() for f in sorted((d / "sections").glob("*.tex")))])
     if "facts" in _CFG["papers"][paper]:
         from studykit import sources as S
-        text = S.expand(text, S.facts(paper))
+        text = S.expand(text, _facts(paper))
     squash = getattr(_tables_module(paper), "squash", None)
     return squash(text) if squash else re.sub(r"\s+", " ", re.sub(r"(?<!\\)%.*", "", text))
 
