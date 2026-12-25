@@ -11,13 +11,14 @@ PIXI = """[workspace]
 name = "t"
 [tasks]
 test = "test -f ok.txt && grep -q good ok.txt"
+outputs = { depends-on = ["test"] }
 [feature.paper.tasks]
 paper1-draft = "mkdir -p build/paper1-draft && cp ok.txt build/paper1-draft/draft.pdf"
 [environments]
 paper = ["paper"]
 """
 KIT = """[prepush]
-checks = ["test", "paper1-draft"]
+checks = ["outputs", "paper1-draft"]
 drafts = ["paper1"]
 """
 
@@ -80,6 +81,9 @@ def test_install_needs_prepush_and_leaves_a_foreign_hook(repo):
 def test_tasks_take_the_environment_of_their_feature(repo):
     t = prepush.tasks(repo)
     assert t["test"][1] == "default" and t["paper1-draft"][1] == "paper"
+    # LuMOS's push of 26 Dec 2026: a task with only depends-on raised KeyError 'cmd' and refused every push
+    assert t["outputs"] == (None, "default", ["test"])
+    assert prepush.expand(["outputs", "paper1-draft", "test"], t) == ["test", "paper1-draft"]
 
 
 def test_a_failing_check_refuses_and_a_clean_commit_passes(repo, tmp_path):
@@ -138,3 +142,11 @@ def test_publish_waits_for_main_then_pushes_the_drafts(repo, tmp_path, monkeypat
     assert prepush.publish(str(remote), sha, str(tmp_path / "p"), str(tmp_path / "d.log")) == 0
     assert sh("git", "log", "-1", "--format=%s", "drafts", cwd=remote) == f"Draft of {sha[:7]}"
     assert "paper1/draft.pdf" in sh("git", "ls-tree", "-r", "--name-only", "drafts", cwd=remote)
+
+
+def test_the_hook_refuses_loudly_without_pixi(repo, tmp_path):
+    prepush.install(repo, quiet=True)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path / "nohome")}
+    r = subprocess.run([str(repo / ".git" / "hooks" / "pre-push"), "origin", "x"], cwd=repo, env=env,
+                       input="", capture_output=True, text=True)
+    assert r.returncode == 1 and "no pixi" in r.stderr

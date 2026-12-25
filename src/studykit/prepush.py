@@ -47,6 +47,8 @@ HOOK = f"""#!/bin/sh
 # The study's checks on the commit being pushed; see `python -m studykit.prepush --help`.
 # No pixi, no environment or a failed check refuses the push.
 top=$(git rev-parse --show-toplevel) || exit 1
+command -v pixi >/dev/null 2>&1 || PATH="$HOME/.pixi/bin:$PATH"     # a shell or GUI that never read the profile
+command -v pixi >/dev/null 2>&1 || {{ echo "pre-push: no pixi on PATH or in ~/.pixi/bin: push refused" >&2; exit 1; }}
 exec pixi run --manifest-path "$top/pixi.toml" --frozen python -m studykit.prepush hook "$@"
 """
 
@@ -105,19 +107,46 @@ def only_skipped(files: list[str], skip: list[str]) -> bool:
     return bool(files) and all(any(fnmatch.fnmatch(f, g) or f == g for g in skip) for f in files)
 
 
-def tasks(root: Path) -> dict[str, tuple[str, str]]:
-    """{task: (command, environment)} from pixi.toml: [tasks] in default, [feature.X.tasks] in the first
-    environment that holds feature X."""
+def task_parts(v: str | dict) -> tuple[str | None, list[str]]:
+    """A pixi task's command (None for a task that only runs others) and the tasks it depends on, in order."""
+    if isinstance(v, str):
+        return v, []
+    deps = v.get("depends-on", v.get("depends_on", []))
+    deps = [deps] if isinstance(deps, str) else [d if isinstance(d, str) else d["task"] for d in deps]
+    return v.get("cmd"), deps
+
+
+def tasks(root: Path) -> dict[str, tuple[str | None, str, list[str]]]:
+    """{task: (command or None, environment, depends-on)} from pixi.toml: [tasks] in default,
+    [feature.X.tasks] in the first environment that holds feature X."""
     m = tomllib.loads((Path(root) / "pixi.toml").read_text())
     envs = m.get("environments", {})
-    out = {k: (v if isinstance(v, str) else v["cmd"], "default") for k, v in m.get("tasks", {}).items()}
+    out = {k: (*task_parts(v)[:1], "default", task_parts(v)[1]) for k, v in m.get("tasks", {}).items()}
     for feat, body in m.get("feature", {}).items():
         env = next((e for e, v in envs.items() if feat in (v if isinstance(v, list) else v.get("features", []))), None)
         for k, v in body.get("tasks", {}).items():
             if env is None:
                 raise SystemExit(f"pixi.toml: task {k} is in feature {feat}, which no environment uses")
-            out.setdefault(k, (v if isinstance(v, str) else v["cmd"], env))
+            out.setdefault(k, (*task_parts(v)[:1], env, task_parts(v)[1]))
     return out
+
+
+def expand(names: list[str], table: dict) -> list[str]:
+    """The tasks to run for names: each task's depends-on first (each once, in order), then the task itself
+    if it has a command. An unknown task raises."""
+    order: list[str] = []
+    def visit(n: str, path: tuple = ()):
+        if n not in table:
+            raise SystemExit(f"check {n!r} is not a task in pixi.toml" + (f" (needed by {path[-1]})" if path else ""))
+        if n in path:
+            raise SystemExit(f"pixi.toml: tasks depend on each other in a loop: {' -> '.join(path + (n,))}")
+        for d in table[n][2]:
+            visit(d, path + (n,))
+        if table[n][0] is not None and n not in order:
+            order.append(n)
+    for n in names:
+        visit(n)
+    return order
 
 
 def env_path(root: Path, env: str) -> Path:
@@ -149,11 +178,13 @@ def run_checks(root: str, sha: str, log: str) -> int:
         if lock and (root / "pixi.lock").read_text().strip() != lock:
             say("refused: pixi.lock in the pushed commit differs from this checkout's (run `pixi install`, test, commit)")
             return 1
-        for name in s["checks"]:
-            if name not in table:
-                say(f"refused: check {name!r} is not a task in pixi.toml")
-                return 1
-            cmd, env = table[name]
+        try:
+            todo = expand(s["checks"], table)
+        except SystemExit as e:
+            say(f"refused: {e}")
+            return 1
+        for name in todo:
+            cmd, env, _ = table[name]
             prefix = env_path(root, env)
             e = {**os.environ, "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
                  "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone),
