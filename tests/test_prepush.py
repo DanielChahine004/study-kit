@@ -98,6 +98,14 @@ def test_the_pushed_commit_is_checked_not_the_working_tree(repo, tmp_path):
     assert prepush.run_checks(str(repo), bad, str(tmp_path / "b.log")) != 0
 
 
+def test_the_clone_keeps_the_origin_url(repo, tmp_path):
+    # the slab push of 26 Dec 2026: sources.tex builds a link from origin, which was the local path in the clone
+    (repo / "pixi.toml").write_text(PIXI.replace('test = "test -f ok.txt && grep -q good ok.txt"',
+                                                 f'test = "test $(git remote get-url origin) = {tmp_path}/remote.git"'))
+    sha = commit(repo, "ok.txt", "good\n\n\n", "z")
+    assert prepush.run_checks(str(repo), sha, str(tmp_path / "o.log")) == 0, (tmp_path / "o.log").read_text()
+
+
 def test_a_lock_that_differs_from_the_environment_refuses(repo, tmp_path):
     sha = commit(repo, "pixi.lock", "new lock\n", "deps")
     (repo / "pixi.lock").write_text("lock\n")

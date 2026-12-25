@@ -142,6 +142,9 @@ def run_checks(root: str, sha: str, log: str) -> int:
         home.mkdir()
         git("clone", "-q", "--no-checkout", str(root), str(clone))
         git("checkout", "-q", sha, cwd=clone)
+        url = git("remote", "get-url", "origin", cwd=root, check=False)
+        if url:      # the clone's origin is the local path; give it the original's, so links built from it agree
+            git("remote", "set-url", "origin", url, cwd=clone)
         lock = git("show", f"{sha}:pixi.lock", cwd=root, check=False)
         if lock and (root / "pixi.lock").read_text().strip() != lock:
             say("refused: pixi.lock in the pushed commit differs from this checkout's (run `pixi install`, test, commit)")
