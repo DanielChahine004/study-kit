@@ -95,6 +95,9 @@ words outside folds plus each fold's summary, a word being `\w[\w.,'-]*`; not st
 text, nor what the tool adds by itself (the "results saved DATE" line with any "(uncommitted changes)", and the
 "check the wording" badges). `check` and `build` print the total and each section's count.
 
+Every section that shows must hold a visual outside folds: a picture, bars with a row, or a flow that has a picture
+or is in a row. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
+
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
 covers titles, lead, notes, text, labels, units, heads, cells, summaries, captions and alt texts. The page
@@ -146,6 +149,7 @@ Style = Literal["", "small", "sub", "heading", "rail"]
 WORD_CAP = Words(550)                # visible words of a page; kit.toml may only lower it
 WORD = re.compile(r"\w[\w.,'-]*")      # what counts as a word
 ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
+GAP_WORDS = 40                       # a gap note shorter than this needs no visual
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
@@ -987,6 +991,27 @@ def word_lines(words: tuple[tuple[str, int], ...], cap: Words) -> list[str]:
     return [f"visible words: {sum(n for _, n in words)} of {cap}"] + [f"  {part}: {n}" for part, n in words]
 
 
+def draws(block: Block) -> bool:
+    """Whether an element is a visual: a picture, bars with a row, a flow with a picture or in a row."""
+    match block:
+        case Picture():
+            return True
+        case Bars():
+            return bool(block.rows)
+        case Flow():
+            return block.row or any(step.images for step in block.steps)
+    return False
+
+
+def unillustrated(sections: tuple[Section, ...], words: tuple[tuple[str, int], ...]) -> list[str]:
+    """A refusal for each section that shows words and no visual. The aim is exempt, and so is a gap note under
+    GAP_WORDS words; a folded section does not show."""
+    count = dict(words)
+    return [f"section {s.id}: no picture, chart or drawing outside folds ({count[s.id]} words)" for s in sections
+            if s.place != "fold" and s.kind != "aim" and not (s.place == "gap" and count[s.id] < GAP_WORDS)
+            and not any(draws(b) for b in s.body)]
+
+
 def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ()) -> Model:
     """The checked page of the project at `root`; OverviewError lists every problem."""
     root = root.resolve()
@@ -1155,6 +1180,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
     if not problems:
         from studykit.overview_page import render_html, render_sources, word_counts    # it imports this module
         model = dataclasses.replace(model, words=word_counts(model))
+        problems += unillustrated(model.sections, model.words)
         total = sum(n for _, n in model.words)
         if total > cap:
             problems.append(f"page: {total} visible words of yours, more than {cap}: fold or cut text")

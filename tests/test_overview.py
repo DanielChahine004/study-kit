@@ -27,6 +27,15 @@ Done: never.
 Measures: not this one; nor this.
 """
 
+# the visual every open section of the fixture needs
+BOXES = '''
+
+[[section.body]]
+type = "flow"
+row = true
+steps = [{ text = "scan" }, { text = "fit" }, { text = "map" }]
+'''
+
 TOML = """# comment kept: values_hash = "not this"
 [overview]
 title = "Edge study"
@@ -53,14 +62,14 @@ kind = "measure"
 measure = "edge error"
 title = "Far edge"
 text = "The far edge is off by {edge} millimetres."
+""" + BOXES + """
 
 [[section]]
 id = "dose"
 kind = "measure"
 measure = "dose error"
 title = "Dose"   # trailing comment
-text = 'The dose error is {dose} percent.'
-"""
+text = 'The dose error is {dose} percent.'""" + BOXES
 
 CSV = "case,edge\ndev,0.2084917\nsealed,0.5\n"
 ROWS = {"data": {"rows": [{"tag": "dev", "pet": {"sobp": 2.6011}}, {"tag": "sealed", "pet": {"sobp": 9.0}}]}}
@@ -236,8 +245,7 @@ id = "edge"
 kind = "measure"
 measure = "edge error"
 title = "Far edge"
-text = "Off by {edge}."
-"""
+text = "Off by {edge}.\"""" + BOXES
 
 
 def paper(tmp_path: Path, toml: str = PAPER_TOML, facts: str = FACTS) -> Path:
@@ -572,6 +580,7 @@ id = "right"
 title = "Second"
 place = "right"
 text = "Right."
+""" + BOXES + """
 
 [[section]]
 id = "later"
@@ -1047,7 +1056,7 @@ def test_r10_markup_is_escaped_in_every_text(tmp_path, old, where):
 ])
 def test_r10_markup_is_escaped_in_section_fields(tmp_path, extra):
     title = TX if 'place = "fold"' in extra else "Other"
-    page = built(look(tmp_path, BARS + f'\n[[section]]\nid = "o"\ntitle = "{title}"\n{extra}'))
+    page = built(look(tmp_path, BARS + f'\n[[section]]\nid = "o"\ntitle = "{title}"\n{extra}' + BOXES))
     assert "<script" not in page and ESC in page
 
 
@@ -1473,9 +1482,10 @@ body = [{ type = "text", text = "also hidden" }]
 '''
     body = 'note = "Development runs"\n' + body
     counts = words(project(tmp_path, sub("text = 'The dose error is {dose} percent.'", body)))
-    # "3. Dose" (2), the note (2), "The dose error is 2.6 percent." (6), "Show the long part" (4). Not counted: the
+    # "3. Dose" (2), the note (2), "The dose error is 2.6 percent." (6), "Show the long part" (4)
+    # The row of boxes shows "scan", "1. fit", "map" (4). Not counted: the
     # tool's own "results saved 2026-03-04" and its "check the wording" badge
-    assert counts["dose"] == 14, counts
+    assert counts["dose"] == 18, counts
     assert counts["total"] == sum(n for k, n in counts.items() if k != "total"), counts
 
 
@@ -1528,3 +1538,46 @@ def test_row_flow_takes_one_picture_a_box(tmp_path):
     body = row_flow("a", "b", "c").replace('{ text = "a" }', f'{{ text = "a", images = [{image}, {image}] }}')
     lines = refused(project(tmp_path, sub(DOSE, DOSE + body), {"f.svg": "<svg/>"}))
     assert any("one picture" in l for l in lines), lines
+
+
+# --- build 7: a visible section needs a visual -----------------------------------------------------
+
+BARE = sub(DOSE + BOXES, DOSE)          # the dose section with words only
+
+
+def body(element: str) -> str:
+    return sub(DOSE + BOXES, DOSE + "\n\n" + element)
+
+
+@pytest.mark.parametrize("element", [
+    "",
+    '[[section.body]]\ntype = "flow"\nsteps = [{ text = "a" }, { text = "b" }]\n',
+    '[[section.body]]\ntype = "table"\nhead = ["a"]\nrows = [["b"]]\n',
+    '[[section.body]]\ntype = "bars"\nhead = true\nmeasures = [{ title = "a" }]\nitems = []\n',
+    '[[section.body]]\ntype = "fold"\nsummary = "more"\n'
+    'body = [{ type = "flow", row = true, steps = [{ text = "a" }, { text = "b" }, { text = "c" }] }]\n'])
+def test_visual_a_visible_section_without_one_is_refused(tmp_path, element):
+    lines = refused(project(tmp_path, body(element)))
+    assert any(l.startswith("section dose: no picture, chart or drawing outside folds (") and l.endswith(" words)")
+               for l in lines), lines
+
+
+def test_visual_a_flow_with_a_picture_counts(tmp_path):
+    element = ('[[section.body]]\ntype = "flow"\nsteps = [{ text = "a", images = [{ file = "f.svg", alt = "x" }] }, '
+               '{ text = "b" }]\n')
+    r = run(project(tmp_path, body(element), {"f.svg": "<svg/>"}), "check")
+    assert r.returncode == 0, r.stderr
+
+
+def test_visual_a_folded_section_needs_none(tmp_path):
+    toml = sub('title = "Dose"', 'place = "fold"\ntitle = "Dose"', BARE)
+    assert run(project(tmp_path, toml), "check").returncode == 0
+
+
+@pytest.mark.parametrize("count, code", [(39, 0), (40, 1)])
+def test_visual_a_short_gap_note_needs_none(tmp_path, count, code):
+    toml = sub('title = "Dose"', 'place = "gap"\ntitle = "Dose"', BARE)      # a gap shows no title
+    toml = sub("The dose error is {dose} percent.", "word " * count, toml)
+    r = run(project(tmp_path, toml), "check")
+    assert r.returncode == code, r.stdout + r.stderr
+    assert f"  dose: {count}\n" in r.stdout
