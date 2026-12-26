@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -107,9 +108,12 @@ def sub(old: str, new: str, text: str = TOML) -> str:
     return text.replace(old, new)
 
 
-def hashed(pairs: list[list[str]]) -> str:
-    """The values hash of [name, text] pairs, from its definition."""
-    return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()[:16]
+def hashed(repo: Path, section: str, pairs: list[list[str]]) -> str:
+    """The values hash of a section, from its definition: its table without the hashes, and [name, text] pairs."""
+    data = tomllib.loads((repo / "plan/overview.toml").read_text())
+    (table,) = [s for s in data["section"] if s["id"] == section]
+    written = {k: v for k, v in table.items() if not k.endswith("_hash")}
+    return hashlib.sha256(json.dumps([written, sorted(pairs)], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def confirm_all(repo: Path) -> None:
@@ -128,17 +132,11 @@ def test_build_fills_values_dates_and_writes_sources_apart(tmp_path):
     page = (repo / "plan/overview.html").read_text()
     assert "The far edge is off by 0.21 millimetres." in page
     assert "The dose error is 2.6 percent." in page
-    assert "A study reports 1.7 percent." in page
+    assert 'A study reports <span title="Author et al. 2022">1.7</span> percent.' in page
     assert ">Results saved 2026-03-04</p>" in page
-    assert "<script" not in page and "results/a.csv" not in page and "Author et al." not in page
+    assert "<script" not in page and "results/a.csv" not in page
     sources = (repo / "plan/overview.sources.md").read_text()
     assert "results/a.csv" in sources and "Author et al. 2022" in sources and "lower ion-count error" in sources
-
-
-def test_root_argument_works_from_elsewhere(tmp_path):
-    repo = project(tmp_path)
-    r = run(repo, "check", "--root", str(repo), cwd=tmp_path)
-    assert r.returncode == 0, r.stderr
 
 
 # --- 1: a number typed in prose --------------------------------------------------------------
@@ -252,8 +250,6 @@ def test_facts_are_taken_by_name_and_simple_latex_converted(tmp_path):
     assert r.returncode == 0, r.stderr
     page = (repo / "plan/overview.html").read_text()
     assert "Off by 0.21." in page and "Ions: 3 \u00d7 10\u2009mm." in page and "2026-03-04" in page
-    r = run(repo, "check", "--root", str(repo), cwd=tmp_path)
-    assert r.returncode == 0, r.stderr
 
 
 def test_an_unknown_fact_is_refused_by_name(tmp_path):
@@ -306,7 +302,7 @@ def test_an_aim_is_required(tmp_path):
 
 @pytest.mark.parametrize("path", ["/" + "home/x", "/" + "mnt/c", "C:" + "\\\\data", "~" + "/x"])
 def test_an_absolute_path_is_refused(tmp_path, path):
-    repo = project(tmp_path, sub('value = "1.7"', f'value = "see {path}"'))
+    repo = project(tmp_path, sub("Find the dose.", f"Find the dose in {path}."))
     lines = refused(repo)
     assert any(l.startswith("section aim: ") and "forbidden" in l for l in lines), lines
 
@@ -374,7 +370,7 @@ def test_confirm_edits_only_that_sections_hash_lines(tmp_path):
     f.write_bytes(TOML.replace("\n", "\r\n").encode())
     assert run(repo, "confirm", "edge").returncode == 0
     objective = hashlib.sha256(b"lower edge error (mm)").hexdigest()[:16]
-    added = f'id = "edge"\nvalues_hash = "{hashed([["edge", "0.21"]])}"\nobjective_hash = "{objective}"\n'
+    added = f'id = "edge"\nvalues_hash = "{hashed(repo, "edge", [["edge", "0.21"]])}"\nobjective_hash = "{objective}"\n'
     assert f.read_bytes() == sub('id = "edge"\n', added).replace("\n", "\r\n").encode()
 
 
@@ -384,7 +380,7 @@ def test_confirm_replaces_an_old_hash_and_keeps_its_comment(tmp_path):
     before = (repo / "plan/overview.toml").read_text()
     assert run(repo, "confirm", "edge").returncode == 0
     objective = hashlib.sha256(b"lower edge error (mm)").hexdigest()[:16]
-    want = before.replace('values_hash = "old"', f'values_hash = "{hashed([["edge", "0.21"]])}"')
+    want = before.replace('values_hash = "old"', f'values_hash = "{hashed(repo, "edge", [["edge", "0.21"]])}"')
     want = want.replace("objective_hash = 'old'", f'objective_hash = "{objective}"')
     assert (repo / "plan/overview.toml").read_text() == want
 
@@ -656,10 +652,10 @@ def test_a_bar_needs_a_number_from_zero_up(tmp_path, cell):
 def test_an_elements_values_enter_the_hash(tmp_path, body, pairs):
     repo = look(tmp_path, body)
     assert run(repo, "confirm", "aim").returncode == 0
-    assert f'values_hash = "{hashed(sorted(pairs))}"' in (repo / "plan/overview.toml").read_text()
+    assert f'values_hash = "{hashed(repo, "aim", pairs)}"' in (repo / "plan/overview.toml").read_text()
     assert "check the wording" not in run(repo, "check").stdout
     (repo / "results/bar.csv").write_text("arm,edge\npet,0.45\nplan,1.0\nbig,3.0\n")
-    assert "its values changed" in run(repo, "check").stdout
+    assert "its text or values changed" in run(repo, "check").stdout
     assert '<span class="check">' in built(repo)
 
 
@@ -667,18 +663,18 @@ def test_a_bar_top_and_a_picture_enter_the_hash(tmp_path):
     repo = look(tmp_path, sub('unit = " mm"', 'unit = " mm"\ntop = "big"', BARS) + PICTURE)
     assert run(repo, "confirm", "aim").returncode == 0
     (repo / "results/bar.csv").write_text(BAR_CSV.replace("big,2.0", "big,3.0"))
-    assert "its values changed" in run(repo, "check").stdout
+    assert "its text or values changed" in run(repo, "check").stdout
     (repo / "results/bar.csv").write_text(BAR_CSV)
     assert "check the wording" not in run(repo, "check").stdout
     (repo / "figures/a.png").write_bytes(PNG + b"changed")
-    assert "its values changed" in run(repo, "check").stdout
+    assert "its text or values changed" in run(repo, "check").stdout
 
 
 def test_confirm_with_elements_keeps_every_other_byte(tmp_path):
     repo = look(tmp_path, FOLD)
     before = (repo / "plan/overview.toml").read_text()
     assert run(repo, "confirm", "aim").returncode == 0
-    added = f'id = "aim"\nvalues_hash = "{hashed([["big", "2.00"]])}"\n'
+    added = f'id = "aim"\nvalues_hash = "{hashed(repo, "aim", [["big", "2.00"]])}"\n'
     assert (repo / "plan/overview.toml").read_text() == sub('id = "aim"\n', added, before)
 
 
@@ -698,7 +694,7 @@ def test_a_listed_term_is_allowed_and_a_number_still_refused(tmp_path):
         assert "typed number" in line, typed
 
 
-@pytest.mark.parametrize("term", ["3", "2.1", "3 mm", "5%", "10 MeV", "10MeV", "3mm", "mm 3", "about 2D 5", "word"])
+@pytest.mark.parametrize("term", ["3", "2.1", "3 mm", "5%", "10 MeV", "10MeV", "3mm", "mm 3", "about 2D 5", "word", "Geant4 11.5"])
 def test_a_term_that_is_a_quantity_is_refused(tmp_path, term):
     top = sub('title = "Look"', f'title = "Look"\nterms = ["{term}"]', LOOK)
     (line,) = refused(look(tmp_path, BARS, top))
@@ -744,8 +740,8 @@ def test_data_uri_payloads_are_not_searched(tmp_path):
 
 
 def test_a_data_uri_typed_in_text_is_still_searched(tmp_path):
-    body = '\n[[section.body]]\ntype = "text"\ntext = "src=\\"data:image/png;base64,/' + 'home/"\n'
-    top = sub('title = "Look"', 'title = "Look"\nterms = ["base64"]', LOOK)
+    body = '\n[[section.body]]\ntype = "text"\ntext = "src=\\"data:image/png;base{n},/' + 'home/"\n'
+    top = sub('[values]\n', '[values]\nn = { cite = "a name", value = "64" }\n', LOOK)
     lines = refused(look(tmp_path, body, top))
     assert any("forbidden" in l for l in lines), lines
 
@@ -813,7 +809,6 @@ title = "Far edge"
 [[section.body]]
 type = "bars"
 unit = " mm"
-format = ".2f"
 items = [ { label = "Model", value = "edge", colour = "pet" }, { label = "Plan", value = "plan", colour = "pet" } ]
 
 [[section.body]]
@@ -826,7 +821,7 @@ rows = [ ["Model", "{edge} mm"], ["Plan", "{plan} mm"] ]
 def test_facts_feed_bars_and_a_table(tmp_path):
     page = built(paper(tmp_path, PAPER_LOOK, BAR_FACTS))
     assert "width:25.0%" in page and "width:100.0%" in page
-    assert '<span class="v">0.25 mm</span>' in page and '<span class="v">1.00 mm</span>' in page
+    assert '<span class="v">0.25 mm</span>' in page and '<span class="v">1.0 mm</span>' in page
     assert "<td>0.25 mm</td>" in page and "<td>1.0 mm</td>" in page
     assert "Results saved 2026-03-04" in page
 
@@ -834,3 +829,287 @@ def test_facts_feed_bars_and_a_table(tmp_path):
 def test_a_renamed_fact_behind_bars_is_refused_by_name(tmp_path):
     (line,) = refused(paper(tmp_path, PAPER_LOOK, BAR_FACTS.replace('"plan error"', '"plan-only error"')))
     assert line.startswith("section edge: entry plan:") and "no fact named 'plan error'" in line
+
+
+# === the owner's review ==========================================================================
+
+def rows(value: object) -> dict[str, str]:
+    """results/b.json with `value` in the column the dose entry reads."""
+    return {"results/b.json": json.dumps({"data": {"rows": [{"tag": "dev", "pet": {"sobp": value}}]}})}
+
+
+# 1: a numeric string is formatted as a number
+
+@pytest.mark.parametrize("cell,spec,said", [("0.2084", ".2", "0.21"), ("12345", ".3", "1.23e+04"), ("2.6", ".2f", "2.60")])
+def test_r1_a_json_string_is_formatted_as_a_number(tmp_path, cell, spec, said):
+    repo = project(tmp_path, sub('format = ".1f" }\nold', f'format = "{spec}" }}\nold'), files=rows(cell))
+    assert f"The dose error is {said} percent." in built(repo)
+
+
+def test_r1_a_word_with_a_format_is_refused(tmp_path):
+    (line,) = refused(project(tmp_path, files=rows("low")))
+    assert "entry dose:" in line and "not a number" in line
+
+
+# 2: no blank, nan, inf or None, whatever the entry
+
+@pytest.mark.parametrize("fact", ['""', '"  "', '"nan"', '"inf"', 'r"$-inf$"', '"None"', 'None'])
+def test_r2_a_fact_without_a_value_is_refused(tmp_path, fact):
+    lines = refused(paper(tmp_path, facts=FACTS.replace('r"$0.21$"', fact)))
+    assert any("entry edge:" in l and "no value" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("cell", [" ", "NaN", "None"])
+def test_r2_a_cell_without_a_value_is_refused(tmp_path, cell):
+    repo = project(tmp_path, sub(', format = ".2f"', ""), files={"results/a.csv": f"case,edge\ndev,{cell}\n"})
+    lines = refused(repo)
+    assert any("entry edge:" in l and "no value" in l for l in lines), lines
+
+
+# 3: a term is a name
+
+@pytest.mark.parametrize("term", ["0.21-mm", "3-mm", "0.21millimetres", "7percent", "~3mm", "±0.21mm", "<3mm",
+                                  "p0.05", "2x10", "n5", "5D"])
+def test_r3_a_quantity_dressed_as_a_term_is_refused(tmp_path, term):
+    top = sub('title = "Look"', f'title = "Look"\nterms = ["{term}"]', LOOK)
+    (line,) = refused(look(tmp_path, BARS, top))
+    assert "[overview] terms" in line
+
+
+def test_r3_names_are_still_terms(tmp_path):
+    names = ["3D", "C-12", "H2O", "Geant4", "F-18", "4D-CT", "CO2"]
+    top = sub('title = "Look"', f'title = "Look"\nterms = {json.dumps(names)}', LOOK)
+    body = f'\n[[section.body]]\ntype = "text"\ntext = "Names: {" ".join(names)}."\n'
+    assert f"Names: {' '.join(names)}." in built(look(tmp_path, body, top))
+
+
+# 4: cite is one number; dates have their own entry
+
+OLD = 'old = { cite = "Author et al. 2022", value = "1.7" }'
+
+
+@pytest.mark.parametrize("value", ["our own error of 0.21 mm, 95", "67, 194001", "1.7 to 2", "about 3", "26 Dec",
+                                   "2026-12-26", "26 December 2026"])
+def test_r4_a_cite_value_is_one_number(tmp_path, value):
+    lines = refused(project(tmp_path, sub('value = "1.7"', f'value = "{value}"')))
+    assert any("entry old:" in l and "one number" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("value", ["1.7", "-0.3 mm", "95 %", "1,234 MeV/u", "3 mm²", "2022"])
+def test_r4_one_number_with_a_unit_is_cited_with_its_source_as_a_title(tmp_path, value):
+    page = built(project(tmp_path, sub('value = "1.7"', f'value = "{value}"')))
+    assert f'A study reports <span title="Author et al. 2022">{value}</span> percent.' in page
+
+
+def test_r4_a_paper_repository_takes_no_cite(tmp_path):
+    toml = sub('many = { fact = "count" }', 'many = { cite = "x", value = "3" }', PAPER_TOML)
+    (line,) = refused(paper(tmp_path, toml))
+    assert "entry many:" in line and "takes no cite" in line
+
+
+@pytest.mark.parametrize("style,said", [("", "6 Dec 2026"), (', style = "day-month"', "6 Dec"),
+                                        (', style = "day"', "6")])
+def test_r4_a_date_entry(tmp_path, style, said):
+    repo = project(tmp_path, sub(OLD, f'old = {{ date = "2026-12-06"{style} }}'))
+    assert f"A study reports {said} percent." in built(repo)
+    r = run(repo, "check")
+    assert f"  old = {said} (date 2026-12-06)" in r.stdout.splitlines() and "typed by hand: 1" in r.stdout
+
+
+@pytest.mark.parametrize("entry", ['date = "2026-02-30"', 'date = "26 Dec 2026"', 'date = "20261226"',
+                                   'date = "2026-12-26", style = "month"'])
+def test_r4_a_bad_date_is_refused(tmp_path, entry):
+    lines = refused(project(tmp_path, sub(OLD, f"old = {{ {entry} }}")))
+    assert any("entry old:" in l for l in lines), lines
+
+
+# 5: symlinks
+
+def test_r5_a_link_to_an_ignored_file_is_refused(tmp_path):
+    repo = project(tmp_path, sub("results/a.csv", "results/l.csv"), files={".gitignore": "secret.csv\n"})
+    (repo / "secret.csv").write_text(CSV)
+    os.symlink("../secret.csv", repo / "results/l.csv")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "link")
+    (line,) = refused(repo)
+    assert "results/l.csv" in line and "not tracked by git" in line
+
+
+def test_r5_a_link_to_a_tracked_file_shows_that_files_changes(tmp_path):
+    repo = project(tmp_path, sub("results/a.csv", "results/l.csv"))
+    os.symlink("a.csv", repo / "results/l.csv")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "link")
+    (repo / "results/a.csv").write_text(CSV.replace("0.2084917", "0.3"))
+    assert "uncommitted" in built(repo)
+
+
+# 6: edited facts code
+
+def test_r6_uncommitted_facts_code_is_flagged(tmp_path):
+    repo = paper(tmp_path)
+    (repo / "facts_mod.py").write_text(FACTS.replace("$0.21$", "$0.77$"))
+    page = built(repo)
+    assert "Off by 0.77." in page and "uncommitted changes" in page
+
+
+# 7: absolute paths
+
+@pytest.mark.parametrize("path", ["/Us" "ers/bob/x", "/tm" "p/x", "/ro" "ot/x", "/op" "t/x", "/scra" "tch/x",
+                                  "D:" "\\\\data", "C:" "/Users/bob", "\\\\\\\\host\\\\share", "~bob" "/x",
+                                  "file:" "///x", "(/va" "r/log)", "--out=/sr" "v/x"])
+def test_r7_any_absolute_path_is_refused(tmp_path, path):
+    lines = refused(project(tmp_path, sub("Find the dose.", f"Find the dose. See {path} there.")))
+    assert any(l.startswith("section aim: ") and "forbidden" in l for l in lines), lines
+
+
+def test_r7_ratios_and_web_addresses_are_not_paths(tmp_path):
+    said = "Dose/range and/or a %/min rate, m/s, at https://example.org/a/b and example.org/c/d, not //x."
+    assert said in built(project(tmp_path, sub("Find the dose.", said)))
+
+
+def test_r7_a_path_inside_an_svg_is_refused(tmp_path):
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><!-- /ho' b'me/bob/x --></svg>'
+    (line,) = refused(look(tmp_path, sub("a.png", "b.svg", PICTURE), files={"figures/b.svg": svg}))
+    assert "forbidden" in line and "figures/b.svg" in line
+
+
+def test_r7_a_plotting_librarys_svg_is_accepted(tmp_path):
+    svg = (b'<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/DTD/svg11.dtd">'
+           b'<svg xmlns="http://www.w3.org/2000/svg"><!-- made (https://matplotlib.org/) --><g><path d="M 1 2 L 3 4" /></g></svg>')
+    assert "data:image/svg+xml" in built(look(tmp_path, sub("a.png", "b.svg", PICTURE), files={"figures/b.svg": svg}))
+
+
+# 8: the hash covers the wording's own placeholders
+
+def test_r8_swapped_placeholders_are_marked(tmp_path):
+    repo = project(tmp_path, sub('text = "The far edge is off by {edge} millimetres."',
+                                 'text = "Edge {edge}, study {old}: lower."'))
+    confirm_all(repo)
+    f = repo / "plan/overview.toml"
+    f.write_text(f.read_text().replace("Edge {edge}, study {old}", "Edge {old}, study {edge}"))
+    r = run(repo, "check")
+    assert "check the wording: section edge: its text or values changed" in r.stdout.splitlines(), r.stdout
+
+
+# 9: produced_by is a script
+
+@pytest.mark.parametrize("maker,mode,ok", [("make.py", 0o644, True), ("make.R", 0o644, True), ("maker", 0o755, True),
+                                           ("notes.md", 0o644, False), ("maker", 0o644, False)])
+def test_r9_produced_by_needs_a_script(tmp_path, maker, mode, ok):
+    repo = look(tmp_path, sub("a.png", "new.png", PICTURE) + f'produced_by = "{maker}"\n', files={maker: b"x\n"})
+    (repo / maker).chmod(mode)
+    (repo / "figures/new.png").write_bytes(PNG)
+    if ok:
+        assert "data:image/png" in built(repo)
+    else:
+        (line,) = refused(repo)
+        assert "not a script" in line
+
+
+# 10: markup in any text is shown, never run; no file outside the project is read
+
+X = '<script>x</script>"&'
+ESC = "&lt;script&gt;x&lt;/script&gt;&quot;&amp;"
+TX = X.replace('"', '\\"')
+EVERY = [
+    ('"Look"', LOOK), ('"A **lead** line."', LOOK), ('"The aim"', LOOK),
+    ('"Edge error"', BARS), ('" mm"', BARS), ('"PET model"', BARS),
+    ('"Edge"', GROUPED), ('"Case"', TABLE), ('"{pet} mm"', TABLE),
+    ('"A slice."', PICTURE), ('"a head slice"', PICTURE),
+    ('"More here"', FOLD), ('"Inside is {big}."', FOLD),
+    ('"Match."', FLOW), ('"scan"', FLOW), ('"CT"', FLOW),
+]
+
+
+@pytest.mark.parametrize("old,where", EVERY, ids=[o for o, _ in EVERY])
+def test_r10_markup_is_escaped_in_every_text(tmp_path, old, where):
+    old = old.replace("PET model", "Our model")
+    top, body = (sub(old, f'"{TX}"', LOOK), BARS) if where is LOOK else (LOOK, sub(old, f'"{TX}"', where))
+    page = built(look(tmp_path, body, top))
+    assert "<script" not in page and ESC in page
+
+
+@pytest.mark.parametrize("extra", [
+    f'note = "{TX}"\ntext = "Words."\n',
+    'text = "- {a}"\n'.format(a=TX),
+    'place = "fold"\ntext = "Words."\n',
+    'place = "gap"\ntext = "{a}"\n'.format(a=TX),
+])
+def test_r10_markup_is_escaped_in_section_fields(tmp_path, extra):
+    title = TX if 'place = "fold"' in extra else "Other"
+    page = built(look(tmp_path, BARS + f'\n[[section]]\nid = "o"\ntitle = "{title}"\n{extra}'))
+    assert "<script" not in page and ESC in page
+
+
+def test_r10_a_citation_is_escaped_in_its_title(tmp_path):
+    page = built(project(tmp_path, sub('cite = "Author et al. 2022"', f'cite = "{TX}"')))
+    assert "<script" not in page and f'<span title="{ESC}">1.7</span>' in page
+
+
+@pytest.mark.parametrize("how", ["dotdot", "absolute", "link"])
+@pytest.mark.parametrize("what", ["result", "picture", "script"])
+def test_r10_nothing_outside_the_project_is_read(tmp_path, what, how):
+    name, data = {"result": ("o.csv", CSV.encode()), "picture": ("o.png", PNG), "script": ("o.py", b"x\n")}[what]
+    (tmp_path / name).write_bytes(data)
+    rel = {"dotdot": f"../{name}", "absolute": str(tmp_path / name), "link": f"figures/link-{name}"}[how]
+    body = {"result": BARS, "picture": sub("figures/a.png", rel, PICTURE),
+            "script": sub("a.png", "new.png", PICTURE) + f'produced_by = "{rel}"\n'}[what]
+    top = LOOK
+    if what == "result":
+        top = top.replace('results/bar.csv', rel, 1)
+        (tmp_path / name).write_bytes(BAR_CSV.encode())
+    repo = look(tmp_path, body, top)
+    if how == "link":
+        os.symlink(tmp_path / name, repo / rel)
+        git(repo, "add", "-A")
+    if what == "script":
+        (repo / "figures/new.png").write_bytes(PNG)
+    lines = refused(repo)
+    assert any("inside the project" in l for l in lines), lines
+
+
+# 11: run from inside the project
+
+def test_r11_there_is_no_root_argument(tmp_path):
+    repo = project(tmp_path)
+    r = run(repo, "check", "--root", str(repo))
+    assert r.returncode == 2 and "--root" in r.stderr
+
+
+def test_r11_the_command_works_from_a_folder_inside(tmp_path):
+    repo = paper(tmp_path)
+    (repo / "results").mkdir(exist_ok=True)
+    r = run(repo, "check", cwd=repo / "results")
+    assert r.returncode == 0, r.stderr
+
+
+def test_r11_a_second_project_in_one_process_is_refused(tmp_path):
+    (tmp_path / "1").mkdir(), (tmp_path / "2").mkdir()
+    a, b = paper(tmp_path / "1"), paper(tmp_path / "2")
+    code = ("import sys\nfrom pathlib import Path\nfrom studykit import overview as o\n"
+            "for p in sys.argv[1:]: o.resolve(Path(p))")
+    r = subprocess.run([sys.executable, "-c", code, str(a), str(b)], cwd=a, capture_output=True, text=True,
+                       env={**os.environ, "PYTHONPATH": SRC, "PYTHONDONTWRITEBYTECODE": "1"})
+    assert r.returncode != 0 and "one project per process" in r.stderr
+
+
+# smaller
+
+@pytest.mark.parametrize("body", [
+    '\n[[section.body]]\ntype = "text"\ntext = " "\n',
+    '\n[[section.body]]\ntype = "table"\nhead = []\nrows = []\n',
+    '\n[[section.body]]\ntype = "table"\nhead = ["a"]\nrows = []\n',
+    '\n[[section.body]]\ntype = "flow"\nsteps = []\n',
+    '\n[[section.body]]\ntype = "fold"\nsummary = "s"\nbody = []\n',
+    'text = ""\n',
+])
+def test_r12_an_empty_element_is_refused(tmp_path, body):
+    (line,) = refused(look(tmp_path, body))
+    assert line.startswith("section aim: ") and "empty" in line
+
+
+def test_r13_a_fact_takes_no_format(tmp_path):
+    body = sub('unit = " mm"\n', 'unit = " mm"\nformat = ".4f"\n', PAPER_LOOK)
+    lines = refused(paper(tmp_path, body, BAR_FACTS))
+    assert any("shown as given" in l for l in lines), lines

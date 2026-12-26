@@ -1,14 +1,14 @@
 r"""A project's one-page overview, built so that no number is typed and changed numbers flag their wording.
 
-    python -m studykit overview check|build [--root DIR] [--claude FILE] [--forbid REGEX ...]
+    python -m studykit overview check|build [--claude FILE] [--forbid REGEX ...]
     python -m studykit overview confirm SECTION [the same options]
 
 `check` lists every refusal (exit 1) or every block whose wording to check (exit 0). Both `check` and
 `build` print each measure of the Objective with the ids of the blocks that claim it, "not shown yet" or
 "NO BLOCK"; plan/overview.sources.md holds the same list. Both also print "typed by hand: N" and each
-`cite` entry (name, value, cite), the values no file or fact backs; sources.md opens with them. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
-in plan/overview.toml, leaving every other byte as it was. --root defaults to the nearest directory with
-kit.toml, else the working directory; --claude (default CLAUDE.md) holds the `## Objective` section.
+`cite` and `date` entry (name, value, cite), the values no file or fact backs; sources.md opens with them. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
+in plan/overview.toml, leaving every other byte as it was. It runs inside the project: the root is the nearest
+directory with kit.toml, else the working directory; --claude (default CLAUDE.md) holds the `## Objective` section.
 
 plan/overview.toml:
 
@@ -20,11 +20,12 @@ plan/overview.toml:
     terms = ["3D", "C-12"]             # names that hold a digit, allowed in any text exactly as listed
     colours = { pet = "#d55e00" }      # the colour keys of the bars (#rgb, #rrggbb or a CSS name)
 
-    [values]                           # one entry per number, one of three forms
+    [values]                           # one entry per number, one of four forms
     a = { fact = "name" }              # studykit.sources.facts(paper)
     b = { file = "results/x.csv", where = { case = "dev" }, column = "edge", format = ".2f" }
     c = { file = "results/x.json", rows = "data.rows", tag = "dev", column = "pet.sobp", format = ".1f" }
     d = { cite = "Author et al. 2022", value = "1.7" }      # a literature value, typed
+    e = { date = "2026-12-26" }        # shown as "26 Dec 2026"; style = "day-month" ("26 Dec") or "day" ("26")
 
     [[section]]
     id = "edge"                        # what `confirm` takes
@@ -51,27 +52,42 @@ plan/overview.toml:
 In any text, `**bold**`, `*italic*`, and lines all starting "- " make a list. `value` and `values` name
 [values] entries; a bar's length is its number over `top` (an entry name or a list of names, their maximum
 taken; without it the largest item). `format` prints a bar's number; without it the entry's text is used.
-A picture is a PNG or SVG inside the project, tracked by git, or made by the tracked script `produced_by`.
-A section's values_hash covers each value it shows, as shown, and the bytes of its pictures.
+A picture is a PNG or SVG inside the project, tracked by git, or made by the tracked script `produced_by`
+(.py, .sh, .R, .jl, .ipynb or executable). Empty texts, tables, flows and folds are refused.
+A section's values_hash covers its table in overview.toml (the two hashes aside), each value it shows, as
+shown, and the bytes of its pictures.
 
-A term must hold a letter and a digit, directly joined or joined by a hyphen (3D, C-12, H2O); no
-space-separated part of it may be a bare number (2.1, 5%) or a number followed by a unit (10MeV, 3mm).
+A term is a name of one of these forms: 1D to 4D, optionally with -LETTERS (4D-CT); a capital letter, letters,
+an optional hyphen and one to four digits (C-12, Geant4, F-18); or a formula of capitalised symbols with
+counts and at least one digit (H2O, CO2).
 
 A value entry's file is a CSV or TSV (by suffix) with a header, or a JSON list of objects (at the dotted key
 `rows`, else at the top). `where` gives the selecting column values, `tag = "x"` means `where = {tag = "x"}`,
 and exactly one row must match. In JSON, `where` keys and `column` may be dotted paths into an object.
-`format` is a Python format spec; a JSON float needs one. A repository whose facts() is non-empty takes
-only `fact` and `cite` entries.
+`format` is a Python format spec; a JSON float needs one, and a text cell with one must hold a number. No
+entry may resolve to nothing, "none", "nan" or "inf". A `cite` value is one number with an optional unit word
+or "%" (no month names); on the page it carries its citation as a title attribute. A repository whose facts()
+is non-empty takes only `fact` and `date` entries, and a fact is shown as given: bars set no `format` on it.
+
+A result file or picture must be tracked by git, and so must the file a symlink leads to; nothing outside the
+project is read. A section's date is the latest commit date of its result files and of its facts' code, with
+"uncommitted changes" where one of them is changed.
 
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
 covers titles, lead, notes, text, labels, units, heads, cells, summaries, captions and alt texts. The page
-title and lead take no placeholder. Built text (picture data aside) holding an
-absolute path, or matching a --forbid pattern or one of kit.toml's `[overview] forbid`, is refused.
+title and lead take no placeholder. Built text (picture data aside, but the text of an SVG included) holding an
+absolute path, or matching a --forbid pattern or one of kit.toml's `[overview] forbid`, is refused. An absolute
+path is: "/name" at the start of a word (so not the "/" of a ratio "a/b" or inside a URL), a drive "X:\\" or
+"X:/", a UNC "\\\\host\\share", "~/" or "~user/", and "file:/".
+
+Known gaps: number words and the digits of scripts that str.isnumeric misses are not refused; a change to a
+file marked `git update-index --assume-unchanged` is not flagged; nor is one to a module the facts code imports.
 """
 import argparse
 import base64
 import csv
+import datetime
 import hashlib
 import html
 import importlib
@@ -96,20 +112,33 @@ Colour = NewType("Colour", str)      # a validated CSS colour
 DataUri = NewType("DataUri", str)    # an embedded picture
 Percent = NewType("Percent", float)  # a bar's length over its scale
 Kind = Literal["aim", "measure", "free"]
+Form = Literal["fact", "file", "cite", "date"]
 Place = Literal["left", "right", "fold", "gap"]
 Style = Literal["", "small", "sub", "heading", "rail"]
 
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
-ABSOLUTE = (r"/home/", r"/mnt/", r"C:\\", r"~/")
+ABSOLUTE = (
+    r"(?<![^\s\"'`(\[{=,;:|>])/(?!/)[A-Za-z_.~][\w.~-]*",     # POSIX: "/name" starting a word
+    r"(?<![A-Za-z])[A-Za-z]:(?:\\|/(?!/))",                     # a Windows drive
+    r"(?<![\\\w])\\\\[\w.-]+\\[\w$.-]+",                          # UNC
+    r"(?<![\w.])~(?:[A-Za-z_][\w-]*)?/",                         # a home directory
+    r"\bfile:/",
+)
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 FORMAT = re.compile(r"[+\- ]?[,_]?(\.\d+)?[dfFeEgG%]?")     # no fill, width or zeros: they would type digits
 COLOUR = re.compile(r"#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?|[a-z]+")
-UNITS = ("%|x|mm|cm|um|\u00b5m|nm|km|m|fs|ps|ns|us|\u00b5s|ms|s|min|h|eV|keV|MeV|GeV|Gy|cGy|mGy|Bq|kBq|MBq|GBq|Sv|mSv|"
-         "kg|mg|g|Hz|kHz|MHz|GHz|T|V|kV|K|J|W|kW|B|kB|MB|GB|TB")
-NUMBER = r"[+\-\u2212]?\d+(?:[.,]\d+)*"
+TERM = re.compile(r"[1-4]D(?:-[A-Z]+)?|[A-Z][A-Za-z]*-?\d{1,4}|(?:[A-Z][a-z]?\d{0,3})+")
+ONE_NUMBER = re.compile(r"[+\-\u2212]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?:[eE][+\-]?\d+)?"
+                        r"(?:[ \u00a0\u2009]?(?P<unit>%|(?:\u00b0|[^\W\d_]){1,12}(?:/[^\W\d_]{1,12})?[\u00b2\u00b3]?))?")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+SCRIPTS = (".py", ".sh", ".R", ".jl", ".ipynb")
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+CITED = re.compile("\x02([^\x04]*)\x04([^\x03]*)\x03")          # a cited value in a filled text, with its citation
+SVG_DATA = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]*")
+MADE_LINK = re.compile(r"\]\(/blob/[^)]*\)")                      # a fact's link where the repository has no remote
 PAYLOAD = re.compile(r'src="data:image/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]*"')
 
 
@@ -132,6 +161,7 @@ class Value:
     files: tuple[RelPath, ...]       # its result files
     code: str = ""                   # path#Lnn of a fact's function
     number: float | None = None      # what a bar measures; None where the entry is not a number
+    form: Form = "file"
 
 
 @dataclass(frozen=True)
@@ -229,7 +259,7 @@ class Model:
     sections: tuple[Section, ...]
     values: dict[EntryName, Value]
     coverage: tuple[str, ...]        # "measure: blocks that claim it" lines
-    typed: tuple[Value, ...]         # the cite entries
+    typed: tuple[Value, ...]         # the cite and date entries
     refs: dict[str, str]             # each fact's code and result file (path[#Lnn]) as markdown
 
 
@@ -241,6 +271,35 @@ def digest(data: str) -> Hash:
 def git(root: Path, *args: str) -> subprocess.CompletedProcess:
     """Run git in `root`, file names taken literally."""
     return subprocess.run(["git", "--literal-pathspecs", *args], cwd=root, capture_output=True, text=True)
+
+
+def both(root: Path, rel: str, what: str) -> list[str]:
+    """`rel` and, where a symlink leads elsewhere, the file it leads to; refused outside the project."""
+    real = (root / rel).resolve()
+    if Path(rel).is_absolute() or not real.is_relative_to(root):
+        raise OverviewError(f"{what} {rel} must be a path inside the project")
+    return list(dict.fromkeys((rel, real.relative_to(root).as_posix())))
+
+
+def project_file(root: Path, rel: str, what: str, tracked: bool = True) -> Path:
+    """The path of a project file that must exist and, unless said otherwise, be tracked (a link's target too)."""
+    names = both(root, rel, what)
+    path = root / rel
+    if not path.is_file():
+        raise OverviewError(f"{what} {rel} is missing")
+    if tracked and any(git(root, "ls-files", "--error-unmatch", "--", n).returncode for n in names):
+        raise OverviewError(f"{what} {rel} is not tracked by git")
+    return path
+
+
+def bare(text: str) -> str:
+    """A filled text without its citation markers."""
+    return CITED.sub(r"\1", text)
+
+
+def cite_mark(text: str, value: Value) -> str:
+    """`text`, carrying the citation where the value is a cited one."""
+    return f"\x02{text}\x04{' '.join(value.origin.split())}\x03" if value.form == "cite" else text
 
 
 def table(data: object, what: str, required: dict[str, type], optional: dict[str, type]) -> dict:
@@ -300,11 +359,9 @@ def paper_facts(root: Path, paper: str | None) -> dict:
     old = os.getcwd()
     os.chdir(root)
     try:
-        sources = sys.modules.get("studykit.sources")
-        if sources is None:
-            sources = importlib.import_module("studykit.sources")
-        elif sources.ROOT != root:        # imported from another directory: it fixes its root on import
-            sources = importlib.reload(sources)
+        sources = importlib.import_module("studykit.sources")
+        if sources.ROOT != root:          # it fixes its root when first imported
+            raise OverviewError(f"facts are already loaded for another project: one project per process, run inside it")
         return sources.facts(paper)
     finally:
         os.chdir(old)
@@ -359,13 +416,7 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
     """A number from one row and column of a git-tracked result file."""
     table(entry, "entry", {"file": str, "column": str}, {"where": dict, "tag": str, "rows": str, "format": str})
     rel, column = RelPath(entry["file"]), entry["column"]
-    path = root / rel
-    if Path(rel).is_absolute() or not path.resolve().is_relative_to(root):
-        raise OverviewError(f"result file {rel} must be a path inside the project")
-    if not path.is_file():
-        raise OverviewError(f"result file {rel} is missing")
-    if git(root, "ls-files", "--error-unmatch", "--", rel).returncode:
-        raise OverviewError(f"result file {rel} is not tracked by git")
+    path = project_file(root, rel, "result file")
     where = dict(entry.get("where", {}))
     if "tag" in entry:
         if "tag" in where:
@@ -393,7 +444,7 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
     found, value = get(hits[0], column)
     if not found:
         raise OverviewError(f"no column {column!r} in the row {said} of {rel}")
-    return Value(name, shown(value, entry.get("format"), text_file), f"{column} at {said}", (rel,), number=numeric(value))
+    return Value(name, shown(value, entry.get("format")), f"{column} at {said}", (rel,), number=numeric(value))
 
 
 def numeric(value: object) -> float | None:
@@ -413,60 +464,95 @@ def check_format(spec: str) -> None:
         raise OverviewError(f"format {spec!r}: only a sign, a thousands separator, a precision and a type")
 
 
-def shown(value: object, spec: str | None, text_file: bool) -> str:
-    """A cell as page text, formatted with `spec`."""
+def shown(value: object, spec: str | None) -> str:
+    """A cell as page text, formatted with `spec`; a text cell with a spec is read as a number first."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)) or value == "":
-        raise OverviewError(f"the cell holds {value!r}, not a number or a word")
+        raise OverviewError(f"the cell holds {value!r}, not a number or a word (no value)")
     if spec is None:
         if isinstance(value, float):
             raise OverviewError(f"{value!r} needs a format (for example format = \".2f\")")
-        text = str(value)
-    else:
-        check_format(spec)
+        return str(value)
+    check_format(spec)
+    number = value
+    if isinstance(value, str):
         try:
-            number = float(value) if text_file else value
-            if isinstance(number, float) and not math.isfinite(number):
-                raise OverviewError(f"the cell holds {value!r}")
-            text = format(number, spec)
+            number = int(value) if spec.endswith("d") else float(value)
         except ValueError as e:
-            raise OverviewError(f"format {spec!r} does not fit {value!r}: {e}") from e
-    if text.strip().lower().lstrip("+-") in ("nan", "inf", "infinity"):
-        raise OverviewError(f"the cell holds {value!r}")
-    return text
+            raise OverviewError(f"the cell holds {value!r}, not a number (no value to format)") from e
+    if isinstance(number, float) and not math.isfinite(number):
+        raise OverviewError(f"the cell holds {value!r}: no value")
+    try:
+        return format(number, spec)
+    except ValueError as e:
+        raise OverviewError(f"format {spec!r} does not fit {value!r}: {e}") from e
+
+
+def date_text(entry: dict) -> str:
+    """A `date` entry as the page shows it."""
+    given, style = entry["date"], entry.get("style", "")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", given):
+            raise ValueError("write it YYYY-MM-DD")
+        day = datetime.date.fromisoformat(given)
+    except ValueError as e:
+        raise OverviewError(f"date {given!r} is not a date: {e}") from e
+    forms = {"": f"{day.day} {MONTHS[day.month - 1]} {day.year}", "day-month": f"{day.day} {MONTHS[day.month - 1]}",
+             "day": str(day.day)}
+    if style not in forms:
+        raise OverviewError(f"style {style!r} is not day-month or day")
+    return forms[style]
+
+
+def check_value(value: Value) -> Value:
+    """`value` if it says something: not blank, none, nan or inf."""
+    text = value.text.strip().lower()
+    words = re.split(r"[\s\u00d7]+", text)
+    if not text or text == "none" or any(w.strip("()").lstrip("+-\u2212") in ("nan", "inf", "infinity") for w in words):
+        raise OverviewError(f"it holds {value.text!r}: no value")
+    return value
 
 
 def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict) -> Value:
-    """The value of one [values] entry, in any of its three forms."""
+    """The value of one [values] entry, in any of its four forms."""
     if not isinstance(entry, dict):
         raise OverviewError("must be a table")
-    forms = [k for k in ("fact", "file", "cite") if k in entry]
+    forms = [k for k in ("fact", "file", "cite", "date") if k in entry]
     if len(forms) != 1:
-        raise OverviewError("needs exactly one of fact, file or cite")
+        raise OverviewError("needs exactly one of fact, file, cite or date")
     if forms[0] == "fact":
         table(entry, "entry", {"fact": str}, {})
         fact = facts.get(entry["fact"])
         if fact is None:
             raise OverviewError(f"no fact named {entry['fact']!r}" + ("" if facts else " (no facts module here)"))
         files = tuple(dict.fromkeys(RelPath(r.partition("#")[0]) for r in fact.reads))
+        if not isinstance(fact.value, str):
+            raise OverviewError(f"fact {fact.name} is {fact.value!r}: no value")
         text = plain(fact.value)
-        return Value(name, text, f"fact {fact.name}", files, fact.code, numeric(text))
+        return check_value(Value(name, text, f"fact {fact.name}", files, fact.code, numeric(text), "fact"))
     if forms[0] == "file":
         if facts:
-            raise OverviewError("this repository has facts: use fact = \"...\" (or cite), not a result file")
-        return from_file(root, name, entry)
+            raise OverviewError("this repository has facts: use fact = \"...\", not a result file")
+        return check_value(from_file(root, name, entry))
+    if forms[0] == "date":
+        table(entry, "entry", {"date": str}, {"style": str})
+        return Value(name, date_text(entry), f"date {entry['date']}", (), form="date")
+    if facts:
+        raise OverviewError("a repository with facts takes no cite: give the literature value through a fact")
     table(entry, "entry", {"cite": str, "value": str}, {})
-    if not entry["cite"].strip() or not entry["value"].strip():
-        raise OverviewError("cite and value must not be empty")
-    return Value(name, entry["value"], entry["cite"], (), number=numeric(entry["value"]))
+    cite, text = entry["cite"], entry["value"]
+    if not cite.strip() or CONTROL.search(cite):
+        raise OverviewError("cite must be a text naming the source")
+    found = ONE_NUMBER.fullmatch(text)
+    if not found or (found["unit"] or "")[:3].title() in MONTHS:
+        raise OverviewError(f"value {text!r}: a cited value is one number with an optional unit; a date is a date entry")
+    return Value(name, text, cite, (), number=numeric(text), form="cite")
 
 
 # --- sections ----------------------------------------------------------------------------------
 
 def is_name(term: str) -> bool:
-    """Whether a term is a name that holds a digit, not a quantity (the rule is in the module docstring)."""
-    parts = term.split()
-    return (bool(re.search(r"[^\W\d_]-?\d|\d-?[^\W\d_]", term))
-            and not any(re.fullmatch(rf"{NUMBER}(?:{UNITS})?", p) for p in parts))
+    """Whether a term is a name that holds a digit, not a quantity (the forms are in the module docstring)."""
+    return bool(TERM.fullmatch(term)) and any(c.isdigit() for c in term)
 
 
 def typed_numbers(text: str, terms: tuple[str, ...]) -> list[str]:
@@ -481,9 +567,10 @@ class Reader:
     """Reads one section's (or the page head's) text and elements, collecting what it shows and what is wrong."""
 
     def __init__(self, root: Path, at: str, values: dict[EntryName, Value], declared: dict,
-                 failed: dict[EntryName, str], terms: tuple[str, ...], colours: dict[str, Colour]):
+                 failed: dict[EntryName, str], terms: tuple[str, ...], colours: dict[str, Colour],
+                 patterns: list[re.Pattern]):
         self.root, self.at, self.values, self.declared = root, at, values, declared
-        self.failed, self.terms, self.colours = failed, terms, colours
+        self.failed, self.terms, self.colours, self.patterns = failed, terms, colours, patterns
         self.problems: list[str] = []
         self.texts: list[str] = []                        # every filled text, for the forbidden patterns
         self.cited: set[tuple[str, str]] = set()          # (entry or "file x", as shown): the values hash
@@ -509,6 +596,9 @@ class Reader:
         if not isinstance(template, str):
             self.problem(f"{template!r} must be a text")
             return ""
+        if CONTROL.search(template):
+            self.problem("a text holds a control character")
+            return ""
         for w in typed_numbers(template, self.terms):
             self.problem(f"typed number {w!r}: put it in a [values] entry")
 
@@ -521,48 +611,48 @@ class Reader:
             if value is None:
                 return ""
             self.cited.add((name, value.text))
-            return value.text
+            return cite_mark(value.text, value)
 
         if re.search(r"[{}]", PLACEHOLDER.sub("", template)):
             self.problem("unmatched brace")
         text = PLACEHOLDER.sub(put, template)
-        self.texts.append(text)
+        self.texts.append(bare(text))
         return text
+
+    def required(self, template: object, what: str) -> str:
+        """`prose` of a template that must not be empty."""
+        if isinstance(template, str) and not template.strip():
+            raise OverviewError(f"empty {what}")
+        return self.prose(template)
 
     def paragraphs(self, template: object) -> tuple[str, ...]:
         return tuple(p.strip() for p in re.split(r"\n[ \t]*\n", self.prose(template)) if p.strip())
 
     # --- pictures
 
-    def tracked(self, rel: str, what: str) -> Path:
-        """The path of a project file that must exist."""
-        path = self.root / rel
-        if Path(rel).is_absolute() or not path.resolve().is_relative_to(self.root):
-            raise OverviewError(f"{what} {rel} must be a path inside the project")
-        if not path.is_file():
-            raise OverviewError(f"{what} {rel} is missing")
-        return path
-
     def image(self, data: dict, label: str) -> Image:
         """The embedded picture of an element or flow image."""
         rel, maker = data["file"], data.get("produced_by")
-        path = self.tracked(rel, "picture")
-        if maker is None:
-            if git(self.root, "ls-files", "--error-unmatch", "--", rel).returncode:
-                raise OverviewError(f"picture {rel} is not tracked by git (or name the script: produced_by)")
-        else:
-            self.tracked(maker, "script")
-            if git(self.root, "ls-files", "--error-unmatch", "--", maker).returncode:
-                raise OverviewError(f"script {maker} is not tracked by git")
+        path = project_file(self.root, rel, "picture", tracked=maker is None)
+        if maker is not None:
+            script = project_file(self.root, maker, "script").resolve()
+            if script.suffix not in SCRIPTS and not script.stat().st_mode & 0o111:
+                raise OverviewError(f"produced_by {maker} is not a script ({', '.join(SCRIPTS)} or executable)")
         raw = path.read_bytes()
         suffix = path.suffix.lower()
         if suffix == ".png" and raw.startswith(b"\x89PNG\r\n\x1a\n"):
             mime = "image/png"
         elif suffix == ".svg" and b"<svg" in raw:
             mime = "image/svg+xml"
+            try:
+                inside = html.unescape(SVG_DATA.sub("", raw.decode("utf-8")))
+            except UnicodeDecodeError as e:
+                raise OverviewError(f"picture {rel} is not UTF-8 text: {e}") from e
+            if bad := forbidden(f"inside picture {rel}", inside, self.patterns):
+                raise OverviewError(*bad)
         else:
             raise OverviewError(f"picture {rel} is not a PNG or SVG file")
-        alt = self.prose(data["alt"])
+        alt = bare(self.prose(data["alt"]))
         if not alt.strip():
             raise OverviewError(f"picture {rel}: 'alt' must not be empty")
         self.cited.add((f"file {rel}", hashlib.sha256(raw).hexdigest()[:16]))
@@ -632,6 +722,8 @@ class Reader:
                 if got is None or top is None:
                     continue
                 number, value = got
+                if value.form == "fact" and spec is not None:
+                    raise OverviewError(f"entry {name} is a fact, shown as given: no format")
                 if number > top:
                     raise OverviewError(f"entry {name} = {value.text} is above the top {top:g}")
                 try:
@@ -639,8 +731,8 @@ class Reader:
                 except ValueError as e:
                     raise OverviewError(f"format {spec!r} does not fit entry {name}: {e}") from e
                 self.cited.add((name, text))
-                self.texts.append(text + unit)
-                cells.append(Bar(text + unit, Percent(100 * number / top if top else 0.0)))
+                self.texts.append(text + bare(unit))
+                cells.append(Bar(cite_mark(text, value) + unit, Percent(100 * number / top if top else 0.0)))
             rows.append(BarRow(self.prose(item["label"]), self.colours[item["colour"]], tuple(cells)))
         return Bars(tuple(c[0] for c in columns), grouped, data.get("head", False), tuple(rows))
 
@@ -654,11 +746,15 @@ class Reader:
             style = data.get("style", "")
             if style not in ("", "small", "sub", "heading", "rail"):
                 raise OverviewError(f"style {style!r} is not small, sub, heading or rail")
+            if not data["text"].strip():
+                raise OverviewError("empty text")
             return Text(self.paragraphs(data["text"]), style)
         if kind == "bars":
             return self.bars(data)
         if kind == "table":
             table(data, "table", {"type": str, "head": list, "rows": list}, {})
+            if not data["head"] or not data["rows"]:
+                raise OverviewError("empty table: it needs a head and rows")
             if not all(isinstance(r, list) and len(r) == len(data["head"]) for r in data["rows"]):
                 raise OverviewError("each row needs as many cells as the head")
             return Table(tuple(self.prose(h) for h in data["head"]),
@@ -672,9 +768,13 @@ class Reader:
             return Picture(self.image(data, ""), caption, data.get("half", False), data.get("width"))
         if kind == "fold":
             table(data, "fold", {"type": str, "summary": str, "body": list}, {})
+            if not data["body"]:
+                raise OverviewError("empty fold")
             return Fold(self.prose(data["summary"]), self.body(data["body"]))
         if kind == "flow":
             table(data, "flow", {"type": str, "steps": list}, {})
+            if not data["steps"]:
+                raise OverviewError("empty flow")
             steps = []
             for raw in data["steps"]:
                 step = table(raw, "step", {"text": str}, {"images": list})
@@ -682,7 +782,7 @@ class Reader:
                 for i in step.get("images", []):
                     table(i, "image", {"file": str, "alt": str}, {"label": str, "produced_by": str})
                     images.append(self.image(i, self.prose(i.get("label", ""))))
-                steps.append(Step(self.prose(step["text"]), tuple(images)))
+                steps.append(Step(self.required(step["text"], "step"), tuple(images)))
             return Flow(tuple(steps))
         raise OverviewError(f"type {kind!r} is not text, bars, table, picture, fold or flow")
 
@@ -704,7 +804,7 @@ class Reader:
 def commit_date(root: Path, files: list[RelPath]) -> str:
     """The latest commit date of the files, saying so where one has uncommitted changes."""
     dates, dirty = [], False
-    for f in files:
+    for f in dict.fromkeys(n for rel in files for n in both(root, rel, "file")):
         log = git(root, "log", "-1", "--format=%cs", "--", f)
         status = git(root, "status", "--porcelain", "--ignored", "--", f)
         if log.returncode or status.returncode:
@@ -740,8 +840,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
         if isinstance(term, str) and is_name(term):
             terms.append(term)
         else:
-            problems.append(f"[overview] terms: {term!r} is not a name holding a digit (a bare number or a number "
-                            "with a unit is a quantity)")
+            problems.append(f"[overview] terms: {term!r} is not a name holding a digit (such as 3D, C-12 or H2O)")
     colours = {}
     for key, css in head.get("colours", {}).items():
         if isinstance(css, str) and COLOUR.fullmatch(css):
@@ -785,13 +884,13 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
             problems.append(f"[overview] not_shown: {e}")
 
     def reader(at: str) -> Reader:
-        return Reader(root, at, values, declared, failed, tuple(terms), colours)
+        return Reader(root, at, values, declared, failed, tuple(terms), colours, patterns)
 
     heads = {}
     for key in ("title", "lead"):
         r = reader(f"[overview] {key}")
         template = head.get(key, "")
-        heads[key] = r.prose(template)
+        heads[key] = bare(r.prose(template))
         if PLACEHOLDER.search(template):
             r.problem("no placeholders here: no stored hash would mark a changed value")
         problems += r.problems + forbidden(r.at, heads[key], patterns)
@@ -822,6 +921,8 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
             problems.append(f"{at}: place {place!r} is not left, right, fold or gap")
         if "text" not in s and "body" not in s:
             problems.append(f"{at}: no 'text' or 'body'")
+        if ("text" in s and not s["text"].strip()) or ("text" not in s and s.get("body") == []):
+            problems.append(f"{at}: empty 'text' or 'body'")
         aims += kind == "aim"
         if (kind == "measure") != ("measure" in s):
             problems.append(f"{at}: kind = \"measure\" and measure = \"...\" go together")
@@ -836,20 +937,26 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
         r = reader(at)
         heading = r.prose(s["title"])
         note = r.prose(s.get("note", ""))
-        body = (Text(r.paragraphs(s["text"]), ""),) if "text" in s else ()
+        body = (Text(r.paragraphs(s["text"]), ""),) if s.get("text", "").strip() else ()
         body += r.body(s.get("body", []))
         used.update(r.names)
         problems += r.problems + forbidden(at, "\n".join(r.texts), patterns)
 
-        values_hash = digest(json.dumps(sorted(r.cited)))
+        written = {k: v for k, v in s.items() if k not in ("values_hash", "objective_hash")}
+        values_hash = digest(json.dumps([written, sorted(r.cited)], sort_keys=True, default=str))
         objective_hash = digest(measure) if measure else None
         marks = []
         if s.get("values_hash") != values_hash:
-            marks.append("its values changed" if "values_hash" in s else "not confirmed yet")
+            marks.append("its text or values changed" if "values_hash" in s else "not confirmed yet")
         if objective_hash and s.get("objective_hash") != objective_hash and "values_hash" in s:
             marks.append("its Objective line changed")
         cited = tuple(e for e in r.names if e in values)
-        date = commit_date(root, list(dict.fromkeys(f for e in cited for f in values[e].files)))
+        code = (RelPath(values[e].code.partition("#")[0]) for e in cited if values[e].code)
+        try:
+            date = commit_date(root, list(dict.fromkeys([*(f for e in cited for f in values[e].files), *code])))
+        except OverviewError as e:
+            date = ""
+            problems += [f"{at}: {why}" for why in e.problems]
         sections.append(Section(sid, kind, place, heading, note, body, cited, tuple(r.pictures), date,
                                 values_hash, objective_hash, tuple(marks)))
 
@@ -864,12 +971,12 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
 
     coverage = tuple(f"{m}: " + (", ".join(explained[m]) if m in explained else
                                  "not shown yet" if m in not_shown else "NO BLOCK") for m in found)
-    typed = tuple(v for n, v in values.items() if "cite" in declared[n])
+    typed = tuple(v for v in values.values() if v.form in ("cite", "date"))
     model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, typed,
                   references(root, values, facts))
     if not problems:
         page = html.unescape(PAYLOAD.sub('src=""', render_html(model)))
-        for name, text in ((PAGE, page), (SOURCES, render_sources(model))):
+        for name, text in ((PAGE, page), (SOURCES, MADE_LINK.sub("]", render_sources(model)))):
             problems += forbidden(name, text, patterns)
     if problems:
         raise OverviewError(*problems, coverage=coverage, typed=typed)
@@ -908,10 +1015,23 @@ ul.n{padding-left:18px;margin:6px 0}ul.n li{margin:4px 0}
 """
 
 
+def esc(text: str, markup: bool = False) -> str:
+    """Escaped text, with **bold** and *italic* if `markup`; a cited value gets its citation as a title."""
+    spans: list[str] = []
+
+    def keep(m: re.Match) -> str:
+        spans.append(f'<span title="{html.escape(m.group(2))}">{html.escape(m.group(1))}</span>')
+        return f"\x02{len(spans) - 1}\x03"
+
+    out = html.escape(CITED.sub(keep, text))
+    if markup:
+        out = re.sub(r"\*\*(\S(?:.*?\S)?)\*\*", r"<b>\1</b>", out, flags=re.S)
+        out = re.sub(r"(?<!\*)\*(\S(?:[^*]*?\S)?)\*(?!\*)", r"<i>\1</i>", out)
+    return re.sub("\x02(\\d+)\x03", lambda m: spans[int(m.group(1))], out)
+
+
 def rich(text: str) -> str:
-    """Escaped text with **bold** and *italic*."""
-    out = re.sub(r"\*\*(\S(?:.*?\S)?)\*\*", r"<b>\1</b>", html.escape(text), flags=re.S)
-    return re.sub(r"(?<!\*)\*(\S(?:[^*]*?\S)?)\*(?!\*)", r"<i>\1</i>", out)
+    return esc(text, markup=True)
 
 
 def img(i: Image, extra: str = "") -> str:
@@ -934,7 +1054,7 @@ def paragraph(text: str, style: Style) -> str:
 
 def render_bars(b: Bars) -> str:
     track = lambda bar, colour: f'<span class="t"><i style="width:{bar.percent:.1f}%;background:{colour}"></i></span>'
-    value = lambda bar: f'<span class="v">{html.escape(bar.shown)}</span>'
+    value = lambda bar: f'<span class="v">{esc(bar.shown)}</span>'
     if not b.grouped:
         rows = "".join(f'<div class="r"><span class="l">{rich(r.label)}</span> {track(r.bars[0], r.colour)} '
                        f"{value(r.bars[0])}</div>" for r in b.rows)
@@ -1005,8 +1125,8 @@ def render_section(s: Section, number: int | None) -> str:
     if s.place == "gap":
         return f'<div class="gap">{mark}{line}{body}</div>'
     if s.place == "fold":
-        return f"<details><summary>{html.escape(s.title)} {mark}</summary>{line}{body}</details>"
-    return f"<section><h2>{number}. {html.escape(s.title)}</h2>{mark}{line}\n{body}</section>"
+        return f"<details><summary>{esc(s.title)} {mark}</summary>{line}{body}</details>"
+    return f"<section><h2>{number}. {esc(s.title)}</h2>{mark}{line}\n{body}</section>"
 
 
 def render_html(model: Model) -> str:
@@ -1057,7 +1177,7 @@ def render_sources(model: Model) -> str:
            "| name | value | cite |", "|---|---|---|"]
     out += [f"| {v.name} | {cell(v.text)} | {cell(v.origin)} |" for v in model.typed] + [""]
     for s in model.sections:
-        out += [f"## {s.id}: {s.title}", ""]
+        out += [f"## {s.id}: {bare(s.title)}", ""]
         for name in s.cited:
             v = model.values[name]
             parts = [f"`{name}` = {v.text}", v.origin]
@@ -1165,13 +1285,12 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m studykit overview", description="a project's checked one-page overview")
     ap.add_argument("command", choices=("check", "build", "confirm"))
     ap.add_argument("section", nargs="?")
-    ap.add_argument("--root", type=Path)
     ap.add_argument("--claude", default="CLAUDE.md")
     ap.add_argument("--forbid", nargs="+", action="extend", default=[], metavar="REGEX")
     a = ap.parse_args(argv)
     if (a.command == "confirm") != (a.section is not None):
         ap.error("confirm takes one SECTION; check and build take none")
-    root = (a.root or config.root()).resolve()
+    root = config.root().resolve()
     try:
         model = resolve(root, a.claude, tuple(a.forbid))
         if a.command == "confirm":
