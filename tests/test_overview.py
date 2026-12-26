@@ -748,3 +748,29 @@ def test_a_data_uri_typed_in_text_is_still_searched(tmp_path):
     top = sub('title = "Look"', 'title = "Look"\nterms = ["base64"]', LOOK)
     lines = refused(look(tmp_path, body, top))
     assert any("forbidden" in l for l in lines), lines
+
+
+# --- values typed by hand ------------------------------------------------------------------------
+
+def test_check_and_build_list_every_typed_value(tmp_path):
+    toml = sub('old = { cite = "Author et al. 2022", value = "1.7" }',
+               'old = { cite = "Author et al. 2022", value = "1.7" }\nspare = { cite = "A | B", value = "4" }')
+    repo = project(tmp_path, toml)
+    want = ["typed by hand: 2", "  old = 1.7 (Author et al. 2022)", "  spare = 4 (A | B)"]
+    for command in ("check", "build"):
+        r = run(repo, command)
+        assert r.returncode == 0, r.stderr
+        out = r.stdout.splitlines()
+        start = out.index("typed by hand: 2")
+        assert out[start:start + 3] == want
+    sources = (repo / "plan/overview.sources.md").read_text()
+    table = ("## Typed by hand: 2\n\n| name | value | cite |\n|---|---|---|\n"
+             "| old | 1.7 | Author et al. 2022 |\n| spare | 4 | A \\| B |\n")
+    assert table in sources and sources.index("## Typed by hand") == sources.index("## ")
+    assert "Typed by hand" not in (repo / "plan/overview.html").read_text()
+
+
+def test_the_typed_list_is_printed_when_the_build_is_refused(tmp_path):
+    r = run(project(tmp_path, sub("Find the dose.", "Find the dose 9.")), "check")
+    assert r.returncode == 1
+    assert "typed by hand: 1" in r.stdout.splitlines() and "  old = 1.7 (Author et al. 2022)" in r.stdout.splitlines()

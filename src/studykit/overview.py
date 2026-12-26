@@ -5,7 +5,8 @@ r"""A project's one-page overview, built so that no number is typed and changed 
 
 `check` lists every refusal (exit 1) or every block whose wording to check (exit 0). Both `check` and
 `build` print each measure of the Objective with the ids of the blocks that claim it, "not shown yet" or
-"NO BLOCK"; plan/overview.sources.md holds the same list. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
+"NO BLOCK"; plan/overview.sources.md holds the same list. Both also print "typed by hand: N" and each
+`cite` entry (name, value, cite), the values no file or fact backs; sources.md opens with them. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
 in plan/overview.toml, leaving every other byte as it was. --root defaults to the nearest directory with
 kit.toml, else the working directory; --claude (default CLAUDE.md) holds the `## Objective` section.
 
@@ -115,10 +116,11 @@ PAYLOAD = re.compile(r'src="data:image/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]*"'
 class OverviewError(Exception):
     """What refuses a build: one line per problem, each naming the section, the entry and the cause."""
 
-    def __init__(self, *problems: str, coverage: tuple[str, ...] = ()):
+    def __init__(self, *problems: str, coverage: tuple[str, ...] = (), typed: tuple["Value", ...] | None = None):
         super().__init__("\n".join(problems))
         self.problems = problems
         self.coverage = coverage         # the measure list, where the Objective could be read
+        self.typed = typed               # the cite entries, where [values] could be read
 
 
 @dataclass(frozen=True)
@@ -227,6 +229,7 @@ class Model:
     sections: tuple[Section, ...]
     values: dict[EntryName, Value]
     coverage: tuple[str, ...]        # "measure: blocks that claim it" lines
+    typed: tuple[Value, ...]         # the cite entries
     refs: dict[str, str]             # each fact's code and result file (path[#Lnn]) as markdown
 
 
@@ -861,13 +864,15 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
 
     coverage = tuple(f"{m}: " + (", ".join(explained[m]) if m in explained else
                                  "not shown yet" if m in not_shown else "NO BLOCK") for m in found)
-    model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, references(root, values, facts))
+    typed = tuple(v for n, v in values.items() if "cite" in declared[n])
+    model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, typed,
+                  references(root, values, facts))
     if not problems:
         page = html.unescape(PAYLOAD.sub('src=""', render_html(model)))
         for name, text in ((PAGE, page), (SOURCES, render_sources(model))):
             problems += forbidden(name, text, patterns)
     if problems:
-        raise OverviewError(*problems, coverage=coverage)
+        raise OverviewError(*problems, coverage=coverage, typed=typed)
     return model
 
 
@@ -1036,9 +1041,21 @@ def references(root: Path, values: dict[EntryName, Value], facts: dict) -> dict[
     return {r: f"`{r}`" + (f" @ `{commits[r]}`" if commits[r] else " (uncommitted)") for r in refs}
 
 
+def one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def typed_lines(typed: tuple[Value, ...]) -> list[str]:
+    """What `check` and `build` print about the values typed by hand."""
+    return [f"typed by hand: {len(typed)}"] + [f"  {v.name} = {one_line(v.text)} ({one_line(v.origin)})" for v in typed]
+
+
 def render_sources(model: Model) -> str:
     """Where each value comes from, kept out of the page."""
-    out = [f"# Sources of the overview: {model.title}", ""]
+    cell = lambda text: one_line(text).replace("|", "\\|")
+    out = [f"# Sources of the overview: {model.title}", "", f"## Typed by hand: {len(model.typed)}", "",
+           "| name | value | cite |", "|---|---|---|"]
+    out += [f"| {v.name} | {cell(v.text)} | {cell(v.origin)} |" for v in model.typed] + [""]
     for s in model.sections:
         out += [f"## {s.id}: {s.title}", ""]
         for name in s.cited:
@@ -1169,10 +1186,14 @@ def main(argv: list[str]) -> int:
         if a.command != "confirm":
             for line in e.coverage:
                 print(f"measure: {line}")
+            if e.typed is not None:
+                print(*typed_lines(e.typed), sep="\n")
         print(e, file=sys.stderr)
         return 1
     for line in model.coverage:
         print(f"measure: {line}")
+    if a.command != "confirm":
+        print(*typed_lines(model.typed), sep="\n")
     for s in model.sections:
         if s.marks:
             print(f"check the wording: section {s.id}: {', '.join(s.marks)}")
