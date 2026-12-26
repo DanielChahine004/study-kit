@@ -1,7 +1,7 @@
 r"""Review queue: the open Overleaf feedback on a paper, one item at a time, decided on a phone page.
 
     python -m studykit review build [paper] [--pdf PATH] [--out DIR]
-    python -m studykit review apply [paper] [--dry-run]
+    python -m studykit review apply [paper] [--dry-run] [--changes-others]
 
 Flow:
 1. `build` reads the live project (open comments and pending tracked changes, with the Overleaf cookie of
@@ -18,18 +18,21 @@ Flow:
    {"action": "approve" | "decline" | "comment", "note": text}). The page shows the whole page fitted to
    the screen, the change and three buttons.
 3. The decisions are copied from that database to report/review-decisions-<paper>.json ({id: {...}}).
-4. `apply` carries out each decision not yet marked done, against a fresh read of the project:
-   - tracked change, approve: accepted on Overleaf.
-   - tracked change, decline: Overleaf has no address that rejects one (its editor rejects by editing the
-     text), so the sentence's old wording goes back into our copy; the next push carries it, and the next
-     `build` shows whether the suggestion is gone.
-   - comment, approve: the draft is carried out. kind "fix": `old` is replaced by `new` in our copy (it must
-     occur once); kind "reply": nothing changes in the copy. Then `reply`, if any, is posted on the thread,
-     and the thread is resolved unless the draft says "resolve": false. kind "structural": printed as a
-     task for the author or agent; nothing is posted.
-   - decline: nothing changes; note: printed.
-   Each action is appended to report/review-log-<paper>.jsonl and its decision marked done. Changes to the
-   copy then need a build and `overleaf-push --changes-others` (the sentences are others' on Overleaf).
+4. `apply` carries out each decision not yet marked done. It takes the drafts from
+   report/review-items-<paper>.json (what the decisions were made on). It pulls, reads the project, makes
+   the local replacements and commits them, accepts tracked changes, pushes (`--changes-others` passes that
+   flag to the push; without it the push stops on a sentence others wrote), posts replies, resolves.
+   - tracked change, approve: accepted. edit with `after`: accepted, and our sentence becomes `after`.
+     decline: Overleaf has no address that rejects one, so the old wording goes back into our copy.
+   - comment, approve: the draft is carried out. kind "fix": `old` is replaced by `new` in our copy (with
+     "applied" set, nothing is replaced, and `new` must be there); kind "reply": nothing changes in the
+     copy. Then `reply`, if any, is posted and the thread resolved unless the draft says "resolve": false.
+     edit: the same, with the decision's `after` for `new` and its `reply` for the draft's. A decision
+     "reply": "" resolves without a reply. kind "structural": left to do by hand, unless the item says
+     "done_locally": then reply and resolve.
+   - decline: nothing changes. comment, or no decision: left. An item with "local": true has no thread.
+   A decision is marked done once its Overleaf steps succeed, so a rerun continues after a failure.
+   `--dry-run` prints the plan from the items file and our copy: no network, no file changes.
 
 Drafts (report/review-<paper>.json), written by the author or an agent before `build`:
     {"c-<thread id>": {"kind": "fix", "old": "...", "new": "...", "reply": "...", "resolve": true},
@@ -53,11 +56,13 @@ import shutil
 import sys
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal, get_args
 
-from studykit import edits, olcomments
+from studykit import edits, olcomments, overleaf
 from studykit.config import paper_dir
-from studykit.overleaf import PAPERS, ROOT, blob, remote
+from studykit.overleaf import PAPERS, ROOT, blob, git, remote
 
 DRAFTS = "report/review-{paper}.json"
 DECISIONS = "report/review-decisions-{paper}.json"
@@ -430,76 +435,252 @@ def replace_once(path, old, new):
     path.write_text(t.replace(old, new), encoding="utf-8")
 
 
-def apply(paper, root=ROOT, get=None, send=None, dry=False):
-    """Carry out the decisions not yet done; return the list of actions taken."""
+Step = Literal["accept", "replace", "reply", "resolve", "local only", "left", "mismatch"]
+CLAIM = re.compile(r"[ \t]*(?:\n[ \t]*)?\\claim\*?\{[^{}]*\}")
+
+
+@dataclass
+class Planned:
+    """What `apply` does for one item; the dry run prints it and the real run executes it."""
+    id: str
+    kind: str
+    action: str
+    steps: list[Step] = field(default_factory=list)
+    why: str = ""                                   # the reason of "left" or "mismatch"
+    edit: tuple[str, str, str] | None = None        # (file, old, new) of "replace"
+    reply: str | None = None                        # the text of "reply"
+    item: dict | None = None
+    done: bool = False                              # mark the decision done once carried out
+
+    def line(self):
+        said = {"reply": f'reply "{(self.reply or "")[:60]}"'.replace("\n", " "),
+                "left": f"left: {self.why}", "mismatch": f"mismatch: {self.why}"}
+        steps = " + ".join(said.get(s, s) for s in self.steps) or "text only, goes with the push"
+        return f"{self.id}  {self.kind}  {self.action}  {steps}"
+
+
+def holds(text, part):
+    """Whether text holds part, claim marks ignored in both."""
+    return CLAIM.sub("", part) in CLAIM.sub("", text)
+
+
+def sides(it):
+    """(after, before) of a suggestion item: its own fields (live), else rebuilt from `full` (the items file)."""
+    if "after" in it:
+        return it["after"], it["before"]
+    return ("".join(t for k, t in it["full"] if k != "del"), "".join(t for k, t in it["full"] if k != "ins"))
+
+
+def plan_text(p, texts, old, new):
+    """Plan the local replacement of old by new in the item's file (texts is updated as the run will)."""
+    f = p.item["file"]
+    t = texts(f)
+    if new and holds(t, new) and (old not in t or old in new):
+        return True
+    if t.count(old) != 1:
+        p.steps, p.why = ["mismatch"], (f"{f}: the text to replace occurs {t.count(old)} times, not once, and the "
+                                        f"new text is not there: {old[:60]!r}")
+        return False
+    p.edit = (f, old, new)
+    p.steps.append("replace")
+    texts(f, t.replace(old, new))
+    return True
+
+
+def plan_thread(p, reply, resolve):
+    said = [m["text"].strip() for m in p.item.get("messages", [])]
+    if reply and reply.strip() not in said:         # not posted again after a run that stopped before resolving
+        p.reply = reply
+        p.steps.append("reply")
+    if resolve:
+        p.steps.append("resolve")
+    p.done = True
+
+
+def plan_item(iid, it, d, texts, is_open):
+    """The Planned of one item: it (the item, None if unknown), d (its decision, {} if undecided)."""
+    act = d.get("action")
+    p = Planned(iid, it["kind"] if it else "?", act or "undecided", item=it)
+
+    def stop(step, why=""):
+        p.steps, p.why = [step], why
+        return p
+
+    if d.get("done"):
+        return stop("left", f"done {d['done']}")
+    if act not in (None, "approve", "decline", "comment", "edit"):
+        raise SystemExit(f"{iid}: action must be approve, decline, edit or comment, not {act!r}")
+    if it and it.get("local"):
+        draft = it.get("draft") or {}
+        if act in ("approve", "edit") and draft.get("kind") == "fix" and not draft.get("applied"):
+            return stop("left", "local item whose fix is not marked applied: make the change by hand")
+        return stop("local only")
+    if act is None:
+        return stop("left", "undecided")
+    if act == "comment":
+        return stop("left", f"note from the author: {d.get('note', '')}")
+    if it is None:
+        return stop("left", "not in the items file; nothing done")
+    if not is_open:
+        if it["kind"] == "suggestion" and act == "edit" and d.get("after") and holds(texts(it["file"]), d["after"]):
+            p.done = True       # accepted by a run that stopped before the push: the push is what is left
+            return p
+        return stop("left", "no longer open on Overleaf (settled there?); nothing done")
+    if "of" in d:
+        if act != "edit" or d["of"] != "reply" or "text" not in d:
+            raise SystemExit(f"{iid}: unknown decision form: {d}")
+        d = dict(d, reply=d["text"])
+    after = d.get("after") if act == "edit" else None
+
+    if it["kind"] == "suggestion":
+        now, before = sides(it)
+        if act == "decline":
+            if not plan_text(p, texts, now, before):
+                return p
+        else:
+            if after is not None and not plan_text(p, texts, now, after):
+                return p
+            p.steps.insert(0, "accept")
+        p.done = True
+        return p
+
+    if act == "decline":
+        p.done = True
+        return stop("left", "declined: nothing changes")
+    dr = it.get("draft") or {}
+    kind = dr.get("kind")
+    reply = d["reply"] if "reply" in d else dr.get("reply")
+    inside = INSIDE_TALK.search(d.get("reply", ""))
+    if inside:
+        return stop("mismatch", f"the reply mentions our own process ({inside.group(0)!r})")
+    resolve = d.get("reply") == "" or dr.get("resolve", True)
+    if after is not None and kind != "fix":
+        return stop("mismatch", "`after` given, but the item has no fix draft")
+    if kind == "structural" and not it.get("done_locally"):
+        return stop("left", "structural task, to do by hand: " + " / ".join(dr.get("plan", [])))
+    if kind is None and "reply" not in d:
+        return stop("left", "no draft and no reply; nothing to carry out")
+    if kind == "fix":
+        new = dr["new"] if after is None else after
+        if dr.get("applied"):
+            if new and not holds(texts(it["file"]), new):
+                return stop("mismatch", f"{it['file']}: marked applied, but it does not hold: {new[:60]!r}")
+        elif not plan_text(p, texts, dr["old"], new):
+            return p
+    plan_thread(p, reply, resolve)
+    return p
+
+
+def make_plan(items, dec, base, open_ids=None):
+    """[Planned] for every item and decision, suggestions first, so a fix to the same sentence edits the
+    settled text. items: {id: item}; open_ids: the ids open on Overleaf (None: not read, all taken as open)."""
+    cache = {}
+
+    def texts(f, new=None):
+        if new is not None:
+            cache[f] = new
+        elif f not in cache:
+            cache[f] = (base / f).read_text(encoding="utf-8")
+        return cache[f]
+
+    ids = sorted(dict.fromkeys([*items, *dec]), key=lambda k: not k.startswith("s-"))
+    return [plan_item(i, items.get(i), dec.get(i, {}), texts, open_ids is None or i in open_ids) for i in ids]
+
+
+def commit_paper(root, paper, paths):
+    git("add", "--", *paths, root=root)
+    git("commit", "-q", "-m", f"Apply the review decisions to {paper}", "--", *paths, root=root)
+
+
+def apply(paper, root=ROOT, get=None, send=None, dry_run=False, changes_others=False):
+    """Carry out the decisions not yet done; return [(id, step)] taken (dry_run: planned)."""
     root = Path(root)
     decf = root / DECISIONS.format(paper=paper)
     if not decf.exists():
         raise SystemExit(f"{decf}: no decisions; copy them from the review page's database first")
     dec = json.loads(decf.read_text())
-    pid, threads, ranges, users, docs, files = read_project(paper, root, get)
-    df = root / DRAFTS.format(paper=paper)
-    drafts = json.loads(df.read_text()) if df.exists() else {}
-    live = {it["id"]: it for it in comment_items(threads, ranges, docs, files) + suggestion_items(ranges, users, docs, files)}
-    drafts = {k: v for k, v in drafts.items() if k in live}
-    with_drafts(list(live.values()), drafts)
-    if send is None and not dry:
+    itemf = root / ITEMS.format(paper=paper)
+    if not itemf.exists():
+        raise SystemExit(f"{itemf}: no items; run `review build` first")
+    shown = {it["id"]: it for it in json.loads(itemf.read_text())["items"]}    # what the decisions were made on
+    base = root / paper_dir(paper)
+    open_ids = None
+    if dry_run:
+        print("dry run: no pull, no Overleaf read; open items and text are taken from the items file and our copy")
+        items = shown
+    else:
+        if git("status", "--porcelain", "--", paper_dir(paper), root=root):
+            raise SystemExit(f"uncommitted changes in {paper_dir(paper)}/: commit them first")
+        if overleaf.pull(paper, root=root):
+            raise SystemExit("pull did not finish: resolve it, then rerun")
+        pid, threads, ranges, users, docs, files = read_project(paper, root, get)
+        live = {it["id"]: it for it in comment_items(threads, ranges, docs, files) + suggestion_items(ranges, users, docs, files)}
+        open_ids = set(live)
+        items = dict(shown)
+        for i, it in live.items():
+            items[i] = dict(it, **{k: shown[i][k] for k in ("draft", "local", "done_locally") if k in shown.get(i, {})})
+    # validate the drafts that will be used
+    used = [it for i, it in items.items() if it.get("draft") and not it.get("local") and i in dec and not dec[i].get("done")]
+    with_drafts([dict(it) for it in used], {it["id"]: it["draft"] for it in used})
+    plan = make_plan(items, dec, base, open_ids)
+    acting = [p for p in plan if p.done or set(p.steps) & {"accept", "replace", "reply", "resolve"}]
+    taken = [(p.id, s) for p in acting for s in p.steps if s in ("accept", "replace", "reply", "resolve")]
+    if dry_run:
+        for p in plan:
+            print(p.line())
+        count = {s: sum(p.steps.count(s) for p in plan) for s in get_args(Step)}
+        print(f"totals: {len(plan)} items; " + ", ".join(f"{s} {n}" for s, n in count.items()))
+        return taken
+    for p in plan:
+        if p.steps and p.steps[0] in ("local only", "left", "mismatch"):
+            print(p.line())
+
+    def finish(p):
+        d = dec[p.id]
+        d["done"] = datetime.date.today().isoformat()
+        with open(root / LOG.format(paper=paper), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": p.id, "action": d["action"], "steps": p.steps, "note": d.get("note", ""),
+                                "date": d["done"]}, ensure_ascii=False) + "\n")
+        decf.write_text(json.dumps(dec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    if not acting:
+        return taken
+    if send is None:
         head = olcomments.cookie()
         token = csrf(pid, head)
         send = lambda path, body: post(path, body, head, token)
-    base = root / paper_dir(paper)
-    done, todo = [], []
-    # tracked changes first, so a fix to the same sentence edits the settled text
-    for iid, d in sorted(dec.items(), key=lambda kv: not kv[0].startswith("s-")):
-        if d.get("done"):
+
+    def call(p, step, path, body):
+        print(f"{step}: {p.id}")
+        try:
+            send(path, body)
+        except (SystemExit, OSError) as e:
+            raise SystemExit(f"{p.id}: {step} failed: {e}")
+
+    changed = []
+    for p in plan:
+        if p.edit:
+            f, old, new = p.edit
+            replace_once(base / f, old, new)
+            changed.append(f"{paper_dir(paper)}/{f}")
+    if changed:
+        commit_paper(root, paper, sorted(set(changed)))
+    for p in acting:
+        if "accept" in p.steps:
+            call(p, "accept", f"/project/{pid}/doc/{p.item['doc']}/changes/accept", {"change_ids": p.item["change_ids"]})
+            if p.steps == ["accept"]:
+                finish(p)
+    overleaf.push(paper, root=root, changes_others=changes_others)
+    for p in acting:
+        if dec[p.id].get("done"):
             continue
-        it, act = live.get(iid), d.get("action")
-        if act not in ("approve", "decline", "comment"):
-            raise SystemExit(f"{iid}: action must be approve, decline or comment, not {act!r}")
-        if it is None:
-            todo.append(f"{iid}: no longer open on Overleaf (settled there?); nothing done")
-            continue
-        steps = []
-        if act == "comment":
-            todo.append(f"{iid} ({it['file']}): note from the author: {d.get('note', '')}")
-        elif it["kind"] == "suggestion" and act == "approve":
-            steps.append(("accept", f"/project/{pid}/doc/{it['doc']}/changes/accept", {"change_ids": it["change_ids"]}))
-        elif it["kind"] == "suggestion":
-            steps.append(("restore", it["file"], (it["after"], it["before"])))
-        elif act == "approve":
-            dr = it.get("draft")
-            if not dr:
-                todo.append(f"{iid}: approved, but it has no draft; nothing done")
-            elif dr["kind"] == "structural":
-                todo.append(f"{iid} ({it['file']}): structural task approved: " + " / ".join(dr.get("plan", [])))
-            else:
-                if dr["kind"] == "fix":
-                    steps.append(("edit", it["file"], (dr["old"], dr["new"])))
-                if dr.get("reply"):
-                    steps.append(("reply", f"/project/{pid}/thread/{it['thread']}/messages", {"content": dr["reply"]}))
-                if dr.get("resolve", True):
-                    steps.append(("resolve", f"/project/{pid}/doc/{it['doc']}/thread/{it['thread']}/resolve", {}))
-        for kind, where, what in steps:
-            print(f"{'would ' if dry else ''}{kind}: {iid} {where}")
-            if dry:
-                continue
-            if kind in ("restore", "edit"):
-                replace_once(base / where, *what)
-            else:
-                send(where, what)
-        if not dry and (steps or act != "comment"):
-            d["done"] = datetime.date.today().isoformat()
-            with open(root / LOG.format(paper=paper), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"id": iid, "action": act, "steps": [s[0] for s in steps], "note": d.get("note", ""),
-                                    "date": d["done"]}, ensure_ascii=False) + "\n")
-        done += [(iid, s[0]) for s in steps]
-    if not dry:
-        decf.write_text(json.dumps(dec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    for t in todo:
-        print("  to do by hand: " + t)
-    if any(s in ("restore", "edit") for _, s in done):
-        print("  our copy changed: build, then push with --changes-others")
-    return done
+        thread = p.item.get("thread")
+        if "reply" in p.steps:
+            call(p, "reply", f"/project/{pid}/thread/{thread}/messages", {"content": p.reply})
+        if "resolve" in p.steps:
+            call(p, "resolve", f"/project/{pid}/doc/{p.item['doc']}/thread/{thread}/resolve", {})
+        finish(p)
+    return taken
 
 
 def main(args):
@@ -513,7 +694,7 @@ def main(args):
     if cmd == "build":
         build(paper, opt("--pdf"), opt("--out"))
     else:
-        apply(paper, dry="--dry-run" in rest)
+        apply(paper, dry_run="--dry-run" in rest, changes_others="--changes-others" in rest)
     return 0
 
 

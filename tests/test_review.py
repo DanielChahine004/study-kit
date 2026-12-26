@@ -1,5 +1,6 @@
 """studykit.review: items from Overleaf's ranges and threads, placing them in a PDF, drafts, and apply."""
 import json
+import subprocess
 
 import pytest
 
@@ -56,34 +57,174 @@ def test_trim_keeps_context_around_a_change():
     assert segs[0][1].startswith("… ") and segs[1] == ["ins", "X"]
 
 
-def test_apply_accepts_restores_edits_replies_and_resolves(tmp_path, monkeypatch):
-    (tmp_path / "paper" / "sections").mkdir(parents=True)
-    f = tmp_path / "paper" / "sections" / "a.tex"
-    f.write_text(TEXT)
+def project(tmp_path, monkeypatch, items, decisions, text=TEXT):
+    """A study repo with one paper file and a faked Overleaf whose open items are `items`; returns
+    (the file, the decisions file, the calls made)."""
+    (tmp_path / "paper").mkdir()
+    f = tmp_path / "paper" / "a.tex"
+    f.write_text(text)
     (tmp_path / "report").mkdir()
-    p = TEXT.index("fast")
-    ranges = [{"id": "d1", "ranges": {
-        "changes": [{"id": "c1", "op": {"i": "fast", "p": p}, "metadata": {"user_id": "u1", "ts": "2026-12-17"}}],
-        "comments": [{"op": {"c": "Next", "p": TEXT.index("Next"), "t": "t1"}}]}}]
-    threads = {"t1": {"messages": [{"content": "Say more", "timestamp": 1797500000000, "user": USERS[0]}]}}
-    monkeypatch.setattr(review, "read_project", lambda *a, **k: ("P", threads, ranges, USERS, {"d1": TEXT}, {"d1": "sections/a.tex"}))
-    monkeypatch.setattr(review, "paper_dir", lambda paper: "paper")
-    (tmp_path / "report" / "review-paper.json").write_text(json.dumps(
-        {"c-t1": {"kind": "fix", "old": "Next one.", "new": "Next two.", "reply": "Done."}}))
+    (tmp_path / "report" / "review-items-paper.json").write_text(json.dumps({"items": items}))
     dec = tmp_path / "report" / "review-decisions-paper.json"
-    dec.write_text(json.dumps({"s-c1": {"action": "approve"}, "c-t1": {"action": "approve"}}))
-    sent = []
-    done = review.apply("paper", root=tmp_path, send=lambda path, body: sent.append((path, body)))
-    assert sent == [("/project/P/doc/d1/changes/accept", {"change_ids": ["c1"]}),
-                    ("/project/P/thread/t1/messages", {"content": "Done."}),
-                    ("/project/P/doc/d1/thread/t1/resolve", {})]
-    assert "Next two." in f.read_text() and ("c-t1", "edit") in done
-    assert all(d["done"] for d in json.loads(dec.read_text()).values())
-    assert review.apply("paper", root=tmp_path, send=lambda *a: sent.append(a)) == []     # done decisions are not repeated
-    # a declined suggestion puts the old wording back
-    dec.write_text(json.dumps({"s-c1": {"action": "decline"}}))
-    review.apply("paper", root=tmp_path, send=lambda *a: None)
-    assert "falls  here" in f.read_text()
+    dec.write_text(json.dumps(decisions))
+    for a in (["init", "-q"], ["config", "user.name", "t"], ["config", "user.email", "t@t"], ["add", "."],
+              ["commit", "-qm", "start"]):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True)
+    calls = []
+    live = [it for it in items if not it.get("local")]
+    monkeypatch.setattr(review, "paper_dir", lambda paper: "paper")
+    monkeypatch.setattr(review.overleaf, "pull", lambda *a, **k: calls.append("pull") or 0)
+    monkeypatch.setattr(review.overleaf, "push", lambda *a, **k: calls.append("push") or 0)
+    monkeypatch.setattr(review, "read_project", lambda *a, **k: calls.append("read") or ("P", {}, [], [], {}, {}))
+    monkeypatch.setattr(review, "comment_items", lambda *a: [{k: v for k, v in it.items() if k != "draft"}
+                                                             for it in live if it["kind"] == "comment"])
+    monkeypatch.setattr(review, "suggestion_items", lambda *a: [it for it in live if it["kind"] == "suggestion"])
+    return f, dec, calls
+
+
+def run(calls, tmp_path, **kw):
+    return review.apply("paper", root=tmp_path, send=lambda path, body: calls.append((path.split("/", 3)[3], body)), **kw)
+
+
+def comment(i="c-t1", draft=None, **more):
+    return dict({"id": i, "kind": "comment", "doc": "d1", "thread": i[2:], "file": "a.tex",
+                 "messages": [{"by": "Ann", "text": "Say more"}]}, **({"draft": draft} if draft else {}), **more)
+
+
+SUGGESTION = {"id": "s-c1", "kind": "suggestion", "doc": "d1", "file": "a.tex", "change_ids": ["c1"],
+              "full": [["", "The bound falls "], ["ins", "fast"], ["del", "slowly"], ["", " here."]]}
+ACCEPT = ("doc/d1/changes/accept", {"change_ids": ["c1"]})
+RESOLVE = ("doc/d1/thread/t1/resolve", {})
+
+
+def reply(text):
+    return ("t1/messages", {"content": text})
+
+
+def sent(calls):
+    return [c for c in calls if not isinstance(c, str)]
+
+
+def done(dec, i):
+    return "done" in json.loads(dec.read_text())[i]
+
+
+FIX = {"kind": "fix", "old": "Next one.", "new": "Next two.", "reply": "Done."}
+
+
+def test_apply_orders_pull_accept_push_reply_resolve_and_commits_the_text(tmp_path, monkeypatch):
+    f, dec, calls = project(tmp_path, monkeypatch, [SUGGESTION, comment(draft=FIX)],
+                            {"s-c1": {"action": "approve"}, "c-t1": {"action": "approve"}})
+    run(calls, tmp_path)
+    assert calls == ["pull", "read", ACCEPT, "push", ("thread/t1/messages", {"content": "Done."}), RESOLVE]
+    assert "Next two." in f.read_text() and done(dec, "s-c1") and done(dec, "c-t1")
+    assert subprocess.run(["git", "status", "--porcelain", "paper"], cwd=tmp_path, capture_output=True).stdout == b""
+    calls.clear()
+    assert run(calls, tmp_path) == [] and sent(calls) == []
+
+
+def test_a_declined_suggestion_puts_the_old_wording_back(tmp_path, monkeypatch):
+    f, dec, calls = project(tmp_path, monkeypatch, [SUGGESTION], {"s-c1": {"action": "decline"}})
+    run(calls, tmp_path)
+    assert "falls slowly here." in f.read_text() and sent(calls) == [] and done(dec, "s-c1")
+
+
+@pytest.mark.parametrize("text", [TEXT, TEXT.replace("The bound falls fast here.", "The limit drops quickly.")])
+def test_edit_on_a_suggestion_accepts_and_the_sentence_becomes_after(tmp_path, monkeypatch, text):
+    f, dec, calls = project(tmp_path, monkeypatch, [SUGGESTION], {"s-c1": {"action": "edit", "after": "The limit drops quickly."}}, text)
+    run(calls, tmp_path)
+    assert sent(calls) == [ACCEPT] and "The limit drops quickly. Next one." in f.read_text() and done(dec, "s-c1")
+
+
+def test_edit_on_a_fix_uses_after_and_the_decision_reply(tmp_path, monkeypatch):
+    f, dec, calls = project(tmp_path, monkeypatch, [comment(draft=FIX)],
+                            {"c-t1": {"action": "edit", "after": "Next three.", "reply": "Mine."}})
+    run(calls, tmp_path)
+    assert "Next three." in f.read_text() and sent(calls) == [("thread/t1/messages", {"content": "Mine."}), RESOLVE]
+
+
+@pytest.mark.parametrize("decision", [{"action": "edit", "reply": "Mine."}, {"action": "edit", "of": "reply", "text": "Mine."}])
+def test_edit_on_a_reply_draft_posts_the_decision_reply(tmp_path, monkeypatch, decision):
+    f, dec, calls = project(tmp_path, monkeypatch, [comment(draft={"kind": "reply", "reply": "Draft."})], {"c-t1": decision})
+    run(calls, tmp_path)
+    assert sent(calls) == [("thread/t1/messages", {"content": "Mine."}), RESOLVE] and f.read_text() == TEXT
+
+
+def test_an_applied_fix_is_checked_not_replaced_claim_marks_ignored(tmp_path, monkeypatch):
+    text = "Intro line.\nNext two\n\\claim*{Key/a}. End.\n"
+    items = [comment(draft=dict(FIX, applied="r1")), comment("c-t2", draft=dict(FIX, new="Next nine.", applied="r1"))]
+    f, dec, calls = project(tmp_path, monkeypatch, items, {"c-t1": {"action": "approve"}, "c-t2": {"action": "approve"}}, text)
+    run(calls, tmp_path)
+    assert f.read_text() == text and sent(calls) == [("thread/t1/messages", {"content": "Done."}), RESOLVE]
+    assert done(dec, "c-t1") and not done(dec, "c-t2")
+
+
+def test_local_comment_and_undecided_items_do_nothing_on_overleaf(tmp_path, monkeypatch):
+    items = [comment("n-1", draft=dict(FIX, applied="r1"), local=True), comment(), comment("c-t2")]
+    f, dec, calls = project(tmp_path, monkeypatch, items, {"n-1": {"action": "approve"}, "c-t1": {"action": "comment", "note": "hm"}})
+    assert run(calls, tmp_path) == [] and sent(calls) == [] and "push" not in calls
+    assert not done(dec, "n-1") and not done(dec, "c-t1")
+
+
+def test_an_empty_decision_reply_resolves_without_a_reply(tmp_path, monkeypatch):
+    f, dec, calls = project(tmp_path, monkeypatch, [comment(draft=dict(FIX, resolve=False))], {"c-t1": {"action": "approve", "reply": ""}})
+    run(calls, tmp_path)
+    assert sent(calls) == [RESOLVE]
+
+
+@pytest.mark.parametrize("done_locally", [False, True])
+def test_a_structural_task_is_replied_to_only_once_done_locally(tmp_path, monkeypatch, done_locally):
+    item = comment(draft={"kind": "structural", "plan": ["Move it."], "reply": "Moved."}, done_locally=done_locally)
+    f, dec, calls = project(tmp_path, monkeypatch, [item], {"c-t1": {"action": "approve"}})
+    run(calls, tmp_path)
+    assert sent(calls) == ([("thread/t1/messages", {"content": "Moved."}), RESOLVE] if done_locally else [])
+    assert done(dec, "c-t1") is done_locally
+
+
+def test_a_failure_names_the_item_and_a_rerun_continues(tmp_path, monkeypatch):
+    items = [comment(draft={"kind": "reply", "reply": "One."}), comment("c-t2", draft={"kind": "reply", "reply": "Two."})]
+    f, dec, calls = project(tmp_path, monkeypatch, items, {"c-t1": {"action": "approve"}, "c-t2": {"action": "approve"}})
+
+    def fail(path, body):
+        if "t2" in path:
+            raise SystemExit("HTTP 500")
+
+    with pytest.raises(SystemExit, match="c-t2: reply failed"):
+        review.apply("paper", root=tmp_path, send=fail)
+    assert done(dec, "c-t1") and not done(dec, "c-t2")
+    run(calls, tmp_path)
+    assert sent(calls) == [("thread/t2/messages", {"content": "Two."}), ("doc/d1/thread/t2/resolve", {})]
+
+
+def test_a_push_that_fails_after_the_accept_is_made_up_by_the_rerun(tmp_path, monkeypatch):
+    f, dec, calls = project(tmp_path, monkeypatch, [SUGGESTION], {"s-c1": {"action": "edit", "after": "The limit drops."}})
+
+    def refuse(*a, **k):
+        raise SystemExit("push refused")
+
+    monkeypatch.setattr(review.overleaf, "push", refuse)
+    with pytest.raises(SystemExit, match="push refused"):
+        run(calls, tmp_path)
+    assert not done(dec, "s-c1")
+    calls.clear()
+    monkeypatch.setattr(review.overleaf, "push", lambda *a, **k: calls.append("push") or 0)
+    monkeypatch.setattr(review, "suggestion_items", lambda *a: [])      # accepted: no longer open
+    run(calls, tmp_path)
+    assert "push" in calls and sent(calls) == [] and done(dec, "s-c1")
+
+
+def test_dry_run_calls_nothing_changes_nothing_and_prints_the_plan(tmp_path, monkeypatch, capsys):
+    items = [SUGGESTION, comment(draft=FIX), comment("n-1", local=True), comment("c-t2", draft=dict(FIX, old="absent", new="gone"))]
+    decisions = {"s-c1": {"action": "edit", "after": "The limit drops."}, "c-t1": {"action": "approve"}, "c-t2": {"action": "approve"}}
+    f, dec, calls = project(tmp_path, monkeypatch, items, decisions)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    run(calls, tmp_path, dry_run=True)
+    assert calls == [] and {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    out = capsys.readouterr().out
+    assert "s-c1  suggestion  edit  accept + replace" in out
+    assert 'c-t1  comment  approve  replace + reply "Done." + resolve' in out
+    assert "n-1  comment  undecided  local only" in out and "c-t2  comment  approve  mismatch:" in out
+    assert "totals: 4 items; accept 1, replace 2, reply 1, resolve 1, local only 1, left 0, mismatch 1" in out
 
 
 def test_place_keeps_the_pdf_words_at_the_boxes(tmp_path):
