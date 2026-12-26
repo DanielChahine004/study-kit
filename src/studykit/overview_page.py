@@ -3,8 +3,8 @@ studykit.overview checks the project and builds the model; this module only turn
 import html
 import re
 
-from studykit.overview import (Bars, Block, CITED, Flow, Fold, Image, Model, Picture, Section, Style, Table, Text,
-                               Value, bare)
+from studykit.overview import (Bars, Block, CITED, END_SUP, SUP, Flow, Fold, Form, Image, Model, Picture, Section, Style,
+                               Table, Text, Value, bare)
 
 
 # The approved page shell.
@@ -49,7 +49,8 @@ def esc(text: str, markup: bool = False) -> str:
     if markup:
         out = re.sub(r"\*\*(\S(?:.*?\S)?)\*\*", r"<b>\1</b>", out, flags=re.S)
         out = re.sub(r"(?<!\*)\*(\S(?:[^*]*?\S)?)\*(?!\*)", r"<i>\1</i>", out)
-    return re.sub("\x02(\\d+)\x03", lambda m: spans[int(m.group(1))], out)
+    out = re.sub("\x02(\\d+)\x03", lambda m: spans[int(m.group(1))], out)
+    return out.replace(SUP, "<sup>").replace(END_SUP, "</sup>")
 
 
 def rich(text: str) -> str:
@@ -178,20 +179,27 @@ def one_line(text: str) -> str:
 
 def typed_lines(typed: tuple[Value, ...]) -> list[str]:
     """What `check` and `build` print about the values typed by hand."""
-    return [f"typed by hand: {len(typed)}"] + [f"  {v.name} = {one_line(v.text)} ({one_line(v.origin)})" for v in typed]
+    return [f"typed by hand: {len(typed)}"] + [f"  {v.name} = {one_line(bare(v.text))} ({one_line(v.origin)})"
+                                               for v in typed]
+
+
+# what sources.md calls each kind of value, so that a development result is not read as a number a paper prints
+KINDS: dict[Form, str] = {"fact": "paper fact", "file": "result-file row", "objective": "from the Objective",
+                          "cite": "cited (typed by hand)", "date": "date"}
 
 
 def render_sources(model: Model) -> str:
     """Where each value comes from, kept out of the page."""
     cell = lambda text: one_line(text).replace("|", "\\|")
     out = [f"# Sources of the overview: {model.title}", "", f"## Typed by hand: {len(model.typed)}", "",
-           "| name | value | cite |", "|---|---|---|"]
-    out += [f"| {v.name} | {cell(v.text)} | {cell(v.origin)} |" for v in model.typed] + [""]
+           "| name | value | kind | cite |", "|---|---|---|---|"]
+    out += [f"| {v.name} | {cell(v.text)} | {KINDS[v.form]} | {cell(v.origin)} |" for v in model.typed] + [""]
+    out += [f"## From the Objective: {len(model.quoted)}", ""] + [f"- `{v.name}` = {v.text}" for v in model.quoted] + [""]
     for s in model.sections:
         out += [f"## {s.id}: {bare(s.title)}", ""]
         for name in s.cited:
             v = model.values[name]
-            parts = [f"`{name}` = {v.text}", v.origin]
+            parts = [f"`{name}` = {bare(v.text)}", KINDS[v.form], v.origin]
             if v.code:
                 parts.append("computed by " + model.refs[v.code])
             if v.files:

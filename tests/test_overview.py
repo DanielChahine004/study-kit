@@ -324,12 +324,21 @@ def test_forbid_from_kit_toml(tmp_path):
     assert line.startswith("section aim: ") and "Find the" in line
 
 
-# --- 7: a paper repository takes facts and citations only --------------------------------------
+# --- 7: a paper repository takes result files, but no typed citations --------------------------
 
-def test_a_result_file_in_a_paper_repository_is_refused(tmp_path):
-    toml = sub('{ fact = "edge error" }', '{ file = "results/a.csv", tag = "dev", column = "edge" }', PAPER_TOML)
-    (line,) = refused(paper(tmp_path, toml))
-    assert "section edge: entry edge:" in line and "fact" in line and "result file" in line
+FILE_EDGE = '{ file = "results/a.csv", where = { case = "dev" }, column = "edge", format = ".2f" }'
+
+
+def test_v1_a_paper_repository_takes_a_result_file(tmp_path):
+    repo = paper(tmp_path, sub('{ fact = "edge error" }', FILE_EDGE, PAPER_TOML))
+    assert "Off by 0.21." in built(repo) and "results/a.csv" in (repo / "plan/overview.sources.md").read_text()
+
+
+def test_v1_a_paper_repositorys_file_entry_is_checked_as_elsewhere(tmp_path):
+    repo = paper(tmp_path, sub('{ fact = "edge error" }', FILE_EDGE.replace("a.csv", "new.csv"), PAPER_TOML))
+    (repo / "results/new.csv").write_text(CSV)
+    (line,) = refused(repo)
+    assert "entry edge:" in line and "not tracked by git" in line
 
 
 # --- markers and confirm -----------------------------------------------------------------------
@@ -637,7 +646,7 @@ def test_a_bar_needs_a_number_from_zero_up(tmp_path, cell):
     repo = look(tmp_path, BARS)
     (repo / "results/bar.csv").write_text(BAR_CSV.replace("pet,0.25", f"pet,{cell}"))
     toml = repo / "plan/overview.toml"
-    toml.write_text(toml.read_text().replace('column = "edge", format = ".2f"', 'column = "edge"'))
+    toml.write_text(toml.read_text().replace('column = "edge", format = ".2f"', 'column = "edge", text = true'))
     lines = refused(repo)
     assert any("section aim: " in l and "pet" in l and "bar" in l for l in lines), lines
 
@@ -760,8 +769,8 @@ def test_check_and_build_list_every_typed_value(tmp_path):
         start = out.index("typed by hand: 2")
         assert out[start:start + 3] == want
     sources = (repo / "plan/overview.sources.md").read_text()
-    table = ("## Typed by hand: 2\n\n| name | value | cite |\n|---|---|---|\n"
-             "| old | 1.7 | Author et al. 2022 |\n| spare | 4 | A \\| B |\n")
+    table = ("## Typed by hand: 2\n\n| name | value | kind | cite |\n|---|---|---|---|\n"
+             "| old | 1.7 | cited (typed by hand) | Author et al. 2022 |\n| spare | 4 | cited (typed by hand) | A \\| B |\n")
     assert table in sources and sources.index("## Typed by hand") == sources.index("## ")
     assert "Typed by hand" not in (repo / "plan/overview.html").read_text()
 
@@ -1113,3 +1122,137 @@ def test_r13_a_fact_takes_no_format(tmp_path):
     body = sub('unit = " mm"\n', 'unit = " mm"\nformat = ".4f"\n', PAPER_LOOK)
     lines = refused(paper(tmp_path, body, BAR_FACTS))
     assert any("shown as given" in l for l in lines), lines
+
+
+# === the paper repository trial ==================================================================
+
+# 2: a number quoted from the Objective
+
+QUOTED = CLAUDE.replace("Done: never.", "Constraints: 7.3 % sensitivity, error under 10.8 mm, C-12 beams, 5% of dose.\nDone: never.")
+
+
+def quoting(tmp_path: Path, text: str) -> Path:
+    toml = sub(OLD, f'old = {{ objective = "{text}" }}')
+    return project(tmp_path, toml, claude=QUOTED)
+
+
+@pytest.mark.parametrize("text", ["7.3 %", "7.3", "10.8 mm", "10.8", "5%"])
+def test_v2_a_number_quoted_from_the_objective(tmp_path, text):
+    repo = quoting(tmp_path, text)
+    assert f"A study reports {text} percent." in built(repo)
+    sources = (repo / "plan/overview.sources.md").read_text()
+    assert f"## From the Objective: 1\n\n- `old` = {text}\n" in sources and "## Typed by hand: 0\n" in sources
+    assert "typed by hand: 0" in run(repo, "check").stdout
+
+
+@pytest.mark.parametrize("text", ["0.8 mm", "0.8", "7.4 %", "3 %", "12", "5", "10", "7", "8 mm"])
+def test_v2_a_number_not_in_the_objective_is_refused(tmp_path, text):
+    lines = refused(quoting(tmp_path, text))
+    assert any("entry old:" in l and "Objective" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("text", ["error under 10.8 mm", "7.3 %, 10.8 mm"])
+def test_v2_only_a_number_with_a_unit_is_quoted(tmp_path, text):
+    lines = refused(quoting(tmp_path, text))
+    assert any("entry old:" in l and "one number" in l for l in lines), lines
+
+
+def test_v2_a_paper_repository_quotes_the_objective(tmp_path):
+    toml = sub('many = { fact = "count" }', 'many = { objective = "10.8 mm" }', PAPER_TOML)
+    repo = project(tmp_path, toml, files={"kit.toml": KIT, "facts_mod.py": FACTS}, claude=QUOTED)
+    assert "Ions: 10.8 mm." in built(repo)
+
+
+def test_v2_changing_the_quoted_text_marks_the_block(tmp_path):
+    repo = quoting(tmp_path, "7.3 %")
+    confirm_all(repo)
+    (repo / "CLAUDE.md").write_text(QUOTED.replace("7.3 %", "7.4 %"))
+    f = repo / "plan/overview.toml"
+    f.write_text(f.read_text().replace('objective = "7.3 %"', 'objective = "7.4 %"'))
+    assert "check the wording: section aim: its text or values changed" in run(repo, "check").stdout.splitlines()
+
+
+# 3: powers of ten in facts
+
+POWERS = BAR_FACTS.replace('r"$0.25$"', r'r"$3 \times 10^{-5}$"').replace('r"$1.0$"', r'r"$1.2\times10^{-4}$"')
+
+
+def test_v3_powers_of_ten_are_shown_with_sup_and_measured(tmp_path):
+    body = sub('label = "Model"', 'label = "Model at {edge}"', PAPER_LOOK)
+    repo = paper(tmp_path, body, POWERS)
+    page = built(repo)
+    edge, plan = "3 \u00d7 10<sup>\u22125</sup>", "1.2 \u00d7 10<sup>\u22124</sup>"
+    assert f'<span class="v">{edge} mm</span>' in page and f'<span class="v">{plan} mm</span>' in page
+    assert f"<td>{edge} mm</td>" in page and f'<span class="l">Model at {edge}</span>' in page
+    assert "width:25.0%" in page and "width:100.0%" in page
+    assert "3 \u00d7 10^\u22125" in (repo / "plan/overview.sources.md").read_text()
+
+
+@pytest.mark.parametrize("latex,said", [(r"10^{-5}", "10<sup>\u22125</sup>"), (r"$10^{-5}$", "10<sup>\u22125</sup>"),
+                                        (r"3 \times 10^{-5}", "3 \u00d7 10<sup>\u22125</sup>"),
+                                        (r"$1.2\times10^{4}$", "1.2 \u00d7 10<sup>4</sup>")])
+def test_v3_each_form_in_text(tmp_path, latex, said):
+    assert f"Off by {said}." in built(paper(tmp_path, facts=FACTS.replace("$0.21$", latex)))
+
+
+@pytest.mark.parametrize("latex", [r"2^{-5}", r"10^{a}", r"x^{2}", r"10^{-5} \pm 1", r"10_{5}"])
+def test_v3_other_latex_still_raises(tmp_path, latex):
+    (line,) = refused(paper(tmp_path, facts=FACTS.replace("$0.21$", latex)))
+    assert "entry edge:" in line and "LaTeX" in line
+
+
+# 4: a word from a file must be asked for
+
+@pytest.mark.parametrize("cell", ["n/a", "-", "low"])
+def test_v4_a_word_cell_needs_text_true(tmp_path, cell):
+    toml = sub(', format = ".2f"', "")
+    repo = project(tmp_path, toml, files={"results/a.csv": f"case,edge\ndev,{cell}\n"})
+    (line,) = refused(repo)
+    assert "entry edge:" in line and "text = true" in line
+    (repo / "plan/overview.toml").write_text(sub('column = "edge" }', 'column = "edge", text = true }', toml))
+    assert f"The far edge is off by {cell} millimetres." in built(repo)
+
+
+def test_v4_a_number_in_a_text_cell_needs_no_text_key(tmp_path):
+    assert "off by 0.2084917 millimetres" in built(project(tmp_path, sub(', format = ".2f"', "")))
+
+
+# 5: units after a slash, and paths glued to a flag
+
+@pytest.mark.parametrize("said", ["counts /s", "a rate /s.", "dose (/Gy)", "area /cm, say", "per /min, then", "x-ray/CT"])
+def test_v5_a_unit_after_a_slash_is_no_path(tmp_path, said):
+    top = sub('title = "Edge study"', 'title = "Edge study"\nterms = []')
+    assert said in built(project(tmp_path, sub("Find the dose.", f"Find the dose {said}", top)))
+
+
+@pytest.mark.parametrize("said", ["-I/us" "r/include", "-L/op" "t/x/lib", "-I/us" "r", "in /tm" "p", "in /va" "r.",
+                                  "in /s" "/x", "-isystem/scra" "tch/inc"])
+def test_v5_a_path_is_still_refused(tmp_path, said):
+    lines = refused(project(tmp_path, sub("Find the dose.", f"Find the dose {said}")))
+    assert any(l.startswith("section aim: ") and "forbidden" in l for l in lines), lines
+
+
+# --- sources.md says what kind of source each value has ------------------------------------------
+
+def test_v6_every_value_states_its_kind(tmp_path):
+    toml = sub('many = { fact = "count" }', 'many = { objective = "10.8 mm" }\n'
+               'row = { file = "results/a.csv", tag = "x", column = "edge", format = ".1f" }\n'
+               'day = { date = "2026-12-26" }', PAPER_TOML)
+    toml = sub('tag = "x", column', 'where = { case = "dev" }, column', toml)
+    toml = sub('text = "Ions: {many}."', 'text = "Ions: {many}, {row}, {day}."', toml)
+    repo = project(tmp_path, toml, files={"kit.toml": KIT, "facts_mod.py": FACTS}, claude=QUOTED)
+    built(repo)
+    lines = (repo / "plan/overview.sources.md").read_text().splitlines()
+    for name, kind in (("edge", "paper fact"), ("many", "from the Objective"), ("row", "result-file row"), ("day", "date")):
+        (line,) = [l for l in lines if l.startswith(f"- `{name}` = ") and "; " in l]
+        assert line.split("; ")[1] == kind, line
+    assert "| day | 26 Dec 2026 | date | date 2026-12-26 |" in lines
+
+
+def test_v6_a_cited_value_is_said_to_be_typed(tmp_path):
+    repo = project(tmp_path)
+    built(repo)
+    lines = (repo / "plan/overview.sources.md").read_text().splitlines()
+    assert "- `old` = 1.7; cited (typed by hand); Author et al. 2022" in lines
+    assert "| old | 1.7 | cited (typed by hand) | Author et al. 2022 |" in lines
+    assert any(l.startswith("- `edge` = 0.21; result-file row; ") for l in lines)

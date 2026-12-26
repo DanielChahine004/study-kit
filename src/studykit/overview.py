@@ -6,7 +6,9 @@ r"""A project's one-page overview, built so that no number is typed and changed 
 `check` lists every refusal (exit 1) or every block whose wording to check (exit 0). Both `check` and
 `build` print each measure of the Objective with the ids of the blocks that claim it, "not shown yet" or
 "NO BLOCK"; plan/overview.sources.md holds the same list. Both also print "typed by hand: N" and each
-`cite` and `date` entry (name, value, cite), the values no file or fact backs; sources.md opens with them. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
+`cite` and `date` entry (name, value, cite), the values no file, fact or Objective backs; sources.md opens with
+them, then the values quoted "from the Objective". Under each section it names each value's kind: paper fact,
+result-file row, from the Objective, cited (typed by hand) or date. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
 in plan/overview.toml, leaving every other byte as it was. It runs inside the project: the root is the nearest
 directory with kit.toml, else the working directory; --claude (default CLAUDE.md) holds the `## Objective` section.
 
@@ -20,12 +22,13 @@ plan/overview.toml:
     terms = ["3D", "C-12"]             # names that hold a digit, allowed in any text exactly as listed
     colours = { pet = "#d55e00" }      # the colour keys of the bars (#rgb, #rrggbb or a CSS name)
 
-    [values]                           # one entry per number, one of four forms
+    [values]                           # one entry per number, one of five forms
     a = { fact = "name" }              # studykit.sources.facts(paper)
     b = { file = "results/x.csv", where = { case = "dev" }, column = "edge", format = ".2f" }
     c = { file = "results/x.json", rows = "data.rows", tag = "dev", column = "pet.sobp", format = ".1f" }
     d = { cite = "Author et al. 2022", value = "1.7" }      # a literature value, typed
     e = { date = "2026-12-26" }        # shown as "26 Dec 2026"; style = "day-month" ("26 Dec") or "day" ("26")
+    f = { objective = "7.3 %" }        # quoted from the Objective
 
     [[section]]
     id = "edge"                        # what `confirm` takes
@@ -66,8 +69,11 @@ A value entry's file is a CSV or TSV (by suffix) with a header, or a JSON list o
 and exactly one row must match. In JSON, `where` keys and `column` may be dotted paths into an object.
 `format` is a Python format spec; a JSON float needs one, and a text cell with one must hold a number. No
 entry may resolve to nothing, "none", "nan" or "inf". A `cite` value is one number with an optional unit word
-or "%" (no month names); on the page it carries its citation as a title attribute. A repository whose facts()
-is non-empty takes only `fact` and `date` entries, and a fact is shown as given: bars set no `format` on it.
+or "%" (no month names); on the page it carries its citation as a title attribute. An `objective` value has
+the same form and must stand, as a whole token, in the `## Objective` section. A cell that is not a number
+("n/a", "-") is shown only where its entry says `text = true`. A repository whose facts() is non-empty takes no
+`cite`. A fact is shown as given: bars set no `format` on it. A fact may be LaTeX with `$`, `\times`, `\,` or
+a power of ten (`10^{-5}`, `3 \times 10^{-5}`), shown with a superscript; a bar measures its value.
 
 A result file or picture must be tracked by git, and so must the file a symlink leads to; nothing outside the
 project is read. A section's date is the latest commit date of its result files and of its facts' code, with
@@ -79,7 +85,9 @@ covers titles, lead, notes, text, labels, units, heads, cells, summaries, captio
 title and lead take no placeholder. Built text (picture data aside, but the text of an SVG included) holding an
 absolute path, or matching a --forbid pattern or one of kit.toml's `[overview] forbid`, is refused. An absolute
 path is: "/name" at the start of a word (so not the "/" of a ratio "a/b" or inside a URL), a drive "X:\\" or
-"X:/", a UNC "\\\\host\\share", "~/" or "~user/", and "file:/".
+"X:/", a UNC "\\\\host\\share", "~/" or "~user/", "file:/", and a path glued to a flag ("-I/name"). A unit after
+a slash ("counts /s", "(/Gy)") is no path: up to three letters and an optional ² or ³, no further slash, and not
+a top-level directory name (tmp, usr, var, ...).
 
 Known gaps: number words and the digits of scripts that str.isnumeric misses are not refused; a change to a
 file marked `git update-index --assume-unchanged` is not flagged; nor is one to a module the facts code imports.
@@ -112,15 +120,19 @@ Colour = NewType("Colour", str)      # a validated CSS colour
 DataUri = NewType("DataUri", str)    # an embedded picture
 Percent = NewType("Percent", float)  # a bar's length over its scale
 Kind = Literal["aim", "measure", "free"]
-Form = Literal["fact", "file", "cite", "date"]
+Form = Literal["fact", "file", "cite", "date", "objective"]
 Place = Literal["left", "right", "fold", "gap"]
 Style = Literal["", "small", "sub", "heading", "rail"]
 
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
+START = r"(?<![^\s\"'`(\[{=,;:|>])"                          # at the start of a word
+DIRS = "bin|dev|etc|lib|mnt|opt|run|srv|sys|tmp|usr|var"        # three-letter directories: never read as units
+UNIT = rf"(?!(?:{DIRS})(?!\w))[A-Za-z\u00b5]{{1,3}}[\u00b2\u00b3]?(?![\w/~-]|\.\w)"
 ABSOLUTE = (
-    r"(?<![^\s\"'`(\[{=,;:|>])/(?!/)[A-Za-z_.~][\w.~-]*",     # POSIX: "/name" starting a word
+    rf"{START}/(?!/)(?!{UNIT})[A-Za-z_.~][\w.~-]*",               # POSIX: "/name" starting a word, not a unit
+    rf"{START}--?[A-Za-z][A-Za-z-]*/(?!{UNIT})[A-Za-z_.~][\w.~-]*",    # a path glued to a flag
     r"(?<![A-Za-z])[A-Za-z]:(?:\\|/(?!/))",                     # a Windows drive
     r"(?<![\\\w])\\\\[\w.-]+\\[\w$.-]+",                          # UNC
     r"(?<![\w.])~(?:[A-Za-z_][\w-]*)?/",                         # a home directory
@@ -136,6 +148,8 @@ ONE_NUMBER = re.compile(r"[+\-\u2212]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 SCRIPTS = (".py", ".sh", ".R", ".jl", ".ipynb")
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+SUP, END_SUP = "\x05", "\x06"                                      # around a superscript in a filled text
+POWER = re.compile("(?:(?P<mantissa>[+\\-\u2212]?\\d+(?:\\.\\d+)?)\\s*\u00d7\\s*)?10\\^(?:\\{(?P<exp>[+\\-\u2212]?\\d+)\\}|(?P<digit>\\d))")
 CITED = re.compile("\x02([^\x04]*)\x04([^\x03]*)\x03")          # a cited value in a filled text, with its citation
 SVG_DATA = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]*")
 MADE_LINK = re.compile(r"\]\(/blob/[^)]*\)")                      # a fact's link where the repository has no remote
@@ -260,6 +274,7 @@ class Model:
     values: dict[EntryName, Value]
     coverage: tuple[str, ...]        # "measure: blocks that claim it" lines
     typed: tuple[Value, ...]         # the cite and date entries
+    quoted: tuple[Value, ...]        # the objective entries
     refs: dict[str, str]             # each fact's code and result file (path[#Lnn]) as markdown
 
 
@@ -293,8 +308,8 @@ def project_file(root: Path, rel: str, what: str, tracked: bool = True) -> Path:
 
 
 def bare(text: str) -> str:
-    """A filled text without its citation markers."""
-    return CITED.sub(r"\1", text)
+    """A filled text without its citation markers, a superscript written "^"."""
+    return CITED.sub(r"\1", text).replace(SUP, "^").replace(END_SUP, "")
 
 
 def cite_mark(text: str, value: Value) -> str:
@@ -315,12 +330,17 @@ def table(data: object, what: str, required: dict[str, type], optional: dict[str
     return data
 
 
-def measures(path: Path) -> list[str]:
-    """The measures of the `Measures:` line under `## Objective`, split on ";"."""
+def objective_section(path: Path) -> str:
+    """The text under `## Objective`; "" where the file has no such heading."""
     if not path.is_file():
         raise OverviewError(f"Objective: no file {path.name}")
     block = re.search(r"^## Objective[ \t]*$(.*?)(?=^## |\Z)", path.read_text(encoding="utf-8"), re.M | re.S)
-    lines = re.findall(r"^Measures:(.*)$", block.group(1), re.M) if block else []
+    return block.group(1) if block else ""
+
+
+def measures(path: Path) -> list[str]:
+    """The measures of the `Measures:` line under `## Objective`, split on ";"."""
+    lines = re.findall(r"^Measures:(.*)$", objective_section(path), re.M)
     if len(lines) != 1:
         raise OverviewError(f"Objective: {path.name} needs one 'Measures:' line under '## Objective', found {len(lines)}")
     found = [" ".join(m.split()).rstrip(".") for m in lines[0].split(";")]
@@ -368,9 +388,13 @@ def paper_facts(root: Path, paper: str | None) -> dict:
 
 
 def plain(latex: str) -> str:
-    """A fact's simple LaTeX as text: $...$, \\times and \\, only."""
+    """A fact's simple LaTeX as text: $...$, \\times, \\, and a whole-value power of ten."""
     text = re.sub(r"\$([^$]*)\$", r"\1", latex)
     text = re.sub(r"\\times(?![A-Za-z])", "\u00d7", text).replace("\\,", "\u2009")
+    if power := POWER.fullmatch(text.strip()):
+        exponent = (power["exp"] or power["digit"]).replace("-", "\u2212")
+        mantissa = f"{power['mantissa']} \u00d7 " if power["mantissa"] else ""
+        return f"{mantissa}10{SUP}{exponent}{END_SUP}"
     if re.search(r"[\\{}$^_~]", text):
         raise OverviewError(f"cannot turn LaTeX {latex!r} into text (only $..$, \\times and \\, are converted)")
     return text
@@ -414,7 +438,7 @@ def read_rows(path: Path, key: str | None) -> list[dict]:
 
 def from_file(root: Path, name: EntryName, entry: dict) -> Value:
     """A number from one row and column of a git-tracked result file."""
-    table(entry, "entry", {"file": str, "column": str}, {"where": dict, "tag": str, "rows": str, "format": str})
+    table(entry, "entry", {"file": str, "column": str}, {"where": dict, "tag": str, "rows": str, "format": str, "text": bool})
     rel, column = RelPath(entry["file"]), entry["column"]
     path = project_file(root, rel, "result file")
     where = dict(entry.get("where", {}))
@@ -444,11 +468,19 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
     found, value = get(hits[0], column)
     if not found:
         raise OverviewError(f"no column {column!r} in the row {said} of {rel}")
-    return Value(name, shown(value, entry.get("format")), f"{column} at {said}", (rel,), number=numeric(value))
+    found = check_value(Value(name, shown(value, entry.get("format")), f"{column} at {said}", (rel,),
+                              number=numeric(value)))
+    if isinstance(value, str) and found.number is None and not entry.get("text"):
+        raise OverviewError(f"the cell holds {value!r}, not a number: set text = true if the word is meant")
+    return found
 
 
 def numeric(value: object) -> float | None:
-    """The finite number a cell or text holds, else None."""
+    """The finite number a cell, text or power of ten holds, else None."""
+    if isinstance(value, str) and SUP in value:
+        head, _, exponent = value.partition(SUP)
+        mantissa = head.removesuffix("10").rstrip(" \u00d7") or "1"
+        value = f"{mantissa}e{exponent.removesuffix(END_SUP)}".replace("\u2212", "-")
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -512,13 +544,28 @@ def check_value(value: Value) -> Value:
     return value
 
 
-def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict) -> Value:
-    """The value of one [values] entry, in any of its four forms."""
+def one_number(text: str) -> bool:
+    """Whether a typed or quoted value is one number with an optional unit, and no date."""
+    found = ONE_NUMBER.fullmatch(text)
+    return bool(found) and (found["unit"] or "")[:3].title() not in MONTHS
+
+
+def quoted(name: EntryName, text: str, objective: str) -> Value:
+    """A number that stands as a whole token in the Objective section."""
+    if not one_number(text):
+        raise OverviewError(f"objective {text!r}: quote one number with an optional unit")
+    if not re.search(rf"(?<![\w.,^+\-\u2212]){re.escape(text)}(?![\w%^]|[.,]\d)", objective):
+        raise OverviewError(f"objective {text!r} does not stand in the Objective section")
+    return Value(name, text, "the Objective", (), number=numeric(text), form="objective")
+
+
+def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict, claude: str) -> Value:
+    """The value of one [values] entry, in any of its five forms."""
     if not isinstance(entry, dict):
         raise OverviewError("must be a table")
-    forms = [k for k in ("fact", "file", "cite", "date") if k in entry]
+    forms = [k for k in ("fact", "file", "cite", "date", "objective") if k in entry]
     if len(forms) != 1:
-        raise OverviewError("needs exactly one of fact, file, cite or date")
+        raise OverviewError("needs exactly one of fact, file, cite, date or objective")
     if forms[0] == "fact":
         table(entry, "entry", {"fact": str}, {})
         fact = facts.get(entry["fact"])
@@ -530,20 +577,21 @@ def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict) -> Va
         text = plain(fact.value)
         return check_value(Value(name, text, f"fact {fact.name}", files, fact.code, numeric(text), "fact"))
     if forms[0] == "file":
-        if facts:
-            raise OverviewError("this repository has facts: use fact = \"...\", not a result file")
-        return check_value(from_file(root, name, entry))
+        return from_file(root, name, entry)
+    if forms[0] == "objective":
+        table(entry, "entry", {"objective": str}, {})
+        return quoted(name, entry["objective"], objective_section(root / claude))
     if forms[0] == "date":
         table(entry, "entry", {"date": str}, {"style": str})
         return Value(name, date_text(entry), f"date {entry['date']}", (), form="date")
     if facts:
-        raise OverviewError("a repository with facts takes no cite: give the literature value through a fact")
+        raise OverviewError("a repository with facts takes no cite: give the value as a fact, a result file "
+                            "or a quote from the Objective")
     table(entry, "entry", {"cite": str, "value": str}, {})
     cite, text = entry["cite"], entry["value"]
     if not cite.strip() or CONTROL.search(cite):
         raise OverviewError("cite must be a text naming the source")
-    found = ONE_NUMBER.fullmatch(text)
-    if not found or (found["unit"] or "")[:3].title() in MONTHS:
+    if not one_number(text):
         raise OverviewError(f"value {text!r}: a cited value is one number with an optional unit; a date is a date entry")
     return Value(name, text, cite, (), number=numeric(text), form="cite")
 
@@ -666,7 +714,7 @@ class Reader:
         if value is None:
             return None
         if value.number is None or value.number < 0:
-            raise OverviewError(f"entry {name} is {value.text!r}: a bar needs a number from zero up")
+            raise OverviewError(f"entry {name} is {bare(value.text)!r}: a bar needs a number from zero up")
         return value.number, value
 
     def scale(self, top: object, names: list[str]) -> float | None:
@@ -725,7 +773,7 @@ class Reader:
                 if value.form == "fact" and spec is not None:
                     raise OverviewError(f"entry {name} is a fact, shown as given: no format")
                 if number > top:
-                    raise OverviewError(f"entry {name} = {value.text} is above the top {top:g}")
+                    raise OverviewError(f"entry {name} = {bare(value.text)} is above the top {top:g}")
                 try:
                     text = value.text if spec is None else format(number, spec)
                 except ValueError as e:
@@ -863,7 +911,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
         try:
             if not NAME.fullmatch(name):
                 raise OverviewError("a name is letters, digits, _ and -, starting with a letter or _")
-            values[name] = resolve_entry(root, name, entry, facts)
+            values[name] = resolve_entry(root, name, entry, facts, claude)
         except OverviewError as e:
             failed[name] = "; ".join(e.problems)
 
@@ -972,7 +1020,8 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
     coverage = tuple(f"{m}: " + (", ".join(explained[m]) if m in explained else
                                  "not shown yet" if m in not_shown else "NO BLOCK") for m in found)
     typed = tuple(v for v in values.values() if v.form in ("cite", "date"))
-    model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, typed,
+    from_objective = tuple(v for v in values.values() if v.form == "objective")
+    model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, typed, from_objective,
                   references(root, values, facts))
     if not problems:
         from studykit.overview_page import render_html, render_sources      # it imports this module's records
