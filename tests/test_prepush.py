@@ -205,3 +205,14 @@ def test_install_outside_a_git_checkout_is_no_error(repo, tmp_path, monkeypatch)
     monkeypatch.chdir(src)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     assert prepush.main(["install"]) == 0
+
+
+def test_a_paper_only_export_commit_is_not_checked(repo, tmp_path, capsys):
+    # LuMOS, 26 Dec 2026: overleaf-push sends a commit holding only the paper; the hook ran the study's
+    # tests on it, found none (pytest exit 5) and refused the push to Overleaf
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=repo, input="paper\n", capture_output=True, text=True, check=True).stdout.strip()
+    tree = subprocess.run(["git", "mktree"], cwd=repo, input=f"100644 blob {blob}\tmain.tex\n", capture_output=True, text=True, check=True).stdout.strip()
+    sha = sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-m", "export", cwd=repo)
+    assert prepush.hook(["overleaf", "https://git.overleaf.com/x"], io.StringIO(f"{sha} {sha} refs/heads/master {'0' * 40}\n")) == 0
+    assert "no kit.toml" in capsys.readouterr().out
+    assert not (repo / ".git" / "studykit-prepush" / f"{sha}.log").exists()

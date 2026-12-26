@@ -335,6 +335,10 @@ def hook(argv: list[str], stdin=sys.stdin) -> int:
         _, sha, rref, rsha = line.split()
         if sha == ZERO or rref == "refs/heads/drafts" or not rref.startswith("refs/heads/"):
             continue
+        if subprocess.run(["git", "cat-file", "-e", f"{sha}:kit.toml"], cwd=root, capture_output=True).returncode:
+            # an export of part of the study (overleaf-push sends the paper alone) has no checks to run
+            print(f"pre-push: {sha[:7]} holds no kit.toml, so it is not the study: no checks")
+            continue
         base = base_of(root, remote, sha, rsha)
         files = changed(base, sha, root) if base else None
         if files is not None and (not files or only_skipped(files, s["skip"])):
