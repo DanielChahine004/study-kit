@@ -1749,9 +1749,9 @@ def test_compare_values_are_in_the_hash(tmp_path):
 
 
 def test_compare_scales_each_row_by_itself(tmp_path):
-    element = sub('target = "c" }', 'target = "c" }, { label = "Dose", value = "mm", against = "b" }', COMPARE)
+    element = sub('target = "c" }', 'target = "c" }, { label = "Dose", value = "mm", against = "c" }', COMPARE)
     page = built(compared(tmp_path, element))
-    assert widths(page) == ["25.0", "100.0", "75.0", "100.0"]          # 1, 4 of 4; 3 mm, 4 of 4
+    assert widths(page) == ["25.0", "100.0", "100.0", "66.7"]          # 1, 4 of 4; 3 mm, 2 of 3
     assert page.count("(mm)") == 1
 
 
