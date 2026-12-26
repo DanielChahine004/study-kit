@@ -125,8 +125,16 @@ a slash ("counts /s", "(/Gy)") is no path: up to three letters and an optional Â
 a top-level directory name (tmp, usr, var, ...). "/home/", "/mnt/" and "/Users/" are refused after any
 character, outside a URL with a scheme.
 
-Known gaps: number words and the digits of scripts that str.isnumeric misses are not refused; a change to a
-file marked `git update-index --assume-unchanged` is not flagged; nor is one to a module the facts code imports.
+Known gaps
+- Number words, and the digits of scripts that str.isnumeric misses, are not refused.
+- A short token after a slash, such as "/sw", reads as a unit, so it is not refused as an absolute path.
+- "$HOME/x" and a drive-relative "c:data" are not refused as paths.
+- An `objective` quote "12" can be taken from "C 12", where the number is part of a name.
+- A bound written in words ("under", "at most") does not stop a quote of the bare number.
+- A cited value's source is a `title` attribute, which does not show on a phone.
+- Numbers drawn inside a picture are not checked.
+- A change to a file marked `git update-index --assume-unchanged` is not flagged; nor is one to a module that the
+  facts code or a drawing script imports.
 """
 import argparse
 import base64
