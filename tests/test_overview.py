@@ -1438,3 +1438,60 @@ def test_w7_a_cell_with_control_characters_is_refused(tmp_path):
 def test_w8_a_cite_is_one_plain_number(tmp_path, value):
     lines = refused(project(tmp_path, sub('value = "1.7"', f'value = "{value}"')))
     assert any("entry old:" in l and "one number" in l for l in lines), lines
+
+
+# --- build 7: the word cap -----------------------------------------------------------------------
+
+def words(repo: Path, *args: str) -> dict[str, int]:
+    """The counts `check` prints: "visible words: N of CAP", then "  SECTION: n" lines."""
+    out = run(repo, "check", *args).stdout.splitlines()
+    at = next(i for i, line in enumerate(out) if line.startswith("visible words: "))
+    found = {"total": int(out[at].split()[2])}
+    for line in out[at + 1:]:
+        if not line.startswith("  "):
+            break
+        name, _, n = line.strip().rpartition(": ")
+        found[name] = int(n)
+    return found
+
+
+def test_words_counts_what_shows_before_a_tap(tmp_path):
+    body = '''text = 'The dose error is {dose} percent.'
+
+[[section.body]]
+type = "fold"
+summary = "Show the long part"
+
+[[section.body.body]]
+type = "text"
+text = "hidden words here never counted"
+
+[[section.body.body]]
+type = "fold"
+summary = "inner summary unseen"
+body = [{ type = "text", text = "also hidden" }]
+'''
+    counts = words(project(tmp_path, sub("text = 'The dose error is {dose} percent.'", body)))
+    # "3. Dose" (2), "Results saved 2026-03-04" (3), "The dose error is 2.6 percent." (6), "Show the long part" (4)
+    assert counts["dose"] == 15, counts
+    assert counts["total"] == sum(n for k, n in counts.items() if k != "total"), counts
+
+
+def test_words_over_the_cap_are_refused_and_folded_ones_are_not(tmp_path):
+    many = "word " * 560
+    toml = sub("Find the dose.", many)
+    r = run(project(tmp_path / "a", toml), "check") if (tmp_path / "a").mkdir() is None else None
+    assert r.returncode == 1 and "of 550" in r.stdout, r.stdout + r.stderr
+    assert any("550" in l and "visible words" in l for l in r.stderr.splitlines()), r.stderr
+    folded = sub('kind = "aim"', 'kind = "aim"\nplace = "fold"', toml)
+    (tmp_path / "b").mkdir()
+    repo = project(tmp_path / "b", folded)
+    assert run(repo, "check").returncode == 0
+    assert words(repo)["aim"] < 10
+
+
+@pytest.mark.parametrize("cap, said", [(20, "visible words"), (900, "may only lower")])
+def test_words_kit_toml_may_only_lower_the_cap(tmp_path, cap, said):
+    repo = project(tmp_path, files={"kit.toml": f"[overview]\nword_cap = {cap}\n"})
+    lines = refused(repo)
+    assert any(said in l for l in lines), lines

@@ -2,6 +2,7 @@
 studykit.overview checks the project and builds the model; this module only turns that model into text."""
 import html
 import re
+from html.parser import HTMLParser
 
 from studykit.overview import (Bars, Block, CITED, END_SUP, SUP, Flow, Fold, Form, Image, Model, Picture, Section, Style,
                                Table, Text, UNCOMMITTED, Value, bare)
@@ -154,24 +155,86 @@ def render_section(s: Section, number: int | None) -> str:
     return f"<section><h2>{number}. {esc(s.title)}</h2>{mark}{line}\n{body}</section>"
 
 
+WORD = re.compile(r"\w[\w.,'-]*")
+INLINE = ("a", "b", "i", "span", "sub", "sup")          # tags that do not end a word
+
+
+class Visible(HTMLParser):
+    """The text a reader sees before any tap: no style, script, title or picture, of a closed fold only its summary."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.unseen = 0          # open style, script, title, svg elements and "check the wording" badges
+        self.folds = 0           # open <details>
+        self.summary = False
+        self.spans: list[bool] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "span":
+            badge = dict(attrs).get("class") == "check"
+            self.spans.append(badge)
+            self.unseen += badge
+        self.unseen += tag in ("style", "script", "title", "svg")
+        self.folds += tag == "details"
+        self.summary = self.summary or (tag == "summary" and self.folds == 1)
+        if tag not in INLINE:
+            self.out.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag == "span":
+            self.unseen -= self.spans.pop()
+            self.out.append(" ")             # two spans side by side are two cells
+        self.unseen -= tag in ("style", "script", "title", "svg")
+        self.folds -= tag == "details"
+        self.summary = self.summary and tag != "summary"
+        if tag not in INLINE:
+            self.out.append(" ")
+
+    def handle_data(self, data):
+        if not self.unseen and (not self.folds or self.summary):
+            self.out.append(data)
+
+
+def visible_words(page: str) -> int:
+    """The words of a page or a part of it that show before any tap."""
+    reader = Visible()
+    reader.feed(page)
+    reader.close()
+    return len(WORD.findall("".join(reader.out)))
+
+
+def word_counts(model: Model) -> tuple[tuple[str, int], ...]:
+    """(part, visible words) for the headline and each section; their sum is the page's."""
+    parts = [("headline", visible_words(headline(model)))]
+    numbers = numbering(model)
+    parts += [(s.id, visible_words(render_section(s, numbers.get(s.id)))) for s in model.sections]
+    return tuple(parts)
+
+
+def numbering(model: Model) -> dict[str, int]:
+    """The number of each open section: left column first."""
+    ordered = [s for place in ("left", "right") for s in model.sections if s.place == place]
+    return {s.id: n for n, s in enumerate(ordered, 1)}
+
+
+def headline(model: Model) -> str:
+    lead = f"<div>{rich(model.lead)}</div>" if model.lead else ""
+    return f"<header><h1>{html.escape(model.title)}</h1>{lead}</header>"
+
+
 def render_html(model: Model) -> str:
     """The approved page: headline, open sections in one or two columns, then the callout and folds."""
     columns = {p: [s for s in model.sections if s.place == p] for p in ("left", "right", "gap", "fold")}
-    number = 0
-    cards = {}
-    for place in ("left", "right"):
-        cards[place] = []
-        for s in columns[place]:
-            number += 1
-            cards[place].append(render_section(s, number))
+    numbers = numbering(model)
+    cards = {place: [render_section(s, numbers[s.id]) for s in columns[place]] for place in ("left", "right")}
     left, right = ("\n".join(cards[p]) for p in ("left", "right"))
     top = f'<div class="grid"><div>\n{left}\n</div><div>\n{right}\n</div></div>' if right else left
     wide = "\n".join(render_section(s, None) for p in ("gap", "fold") for s in columns[p])
     title = html.escape(model.title)
-    lead = f"<div>{rich(model.lead)}</div>" if model.lead else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1">\n<title>{title}</title><style>{CSS}</style></head><body><main>\n'
-            f"<header><h1>{title}</h1>{lead}</header>\n{top}\n"
+            f"{headline(model)}\n{top}\n"
             + (f'<div class="wide">\n{wide}\n</div>' if wide else "") + "</main></body></html>\n")
 
 

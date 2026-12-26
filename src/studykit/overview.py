@@ -88,6 +88,10 @@ project is read. A section's date is the latest commit date of its result files 
 "uncommitted changes" where one of them is changed. A fact that reads a git-ignored file is labelled that way,
 not refused.
 
+A page shows at most 550 visible words (kit.toml `[overview] word_cap` may only lower that): the words outside
+folds plus each fold's summary, a word being `\w[\w.,'-]*`; not style, script, title, SVG or alt text, nor the
+"check the wording" badges, which go on `confirm`. `check` and `build` print the total and each section's count.
+
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
 covers titles, lead, notes, text, labels, units, heads, cells, summaries, captions and alt texts. The page
@@ -105,6 +109,7 @@ file marked `git update-index --assume-unchanged` is not flagged; nor is one to 
 import argparse
 import base64
 import csv
+import dataclasses
 import datetime
 import hashlib
 import html
@@ -129,11 +134,13 @@ RelPath = NewType("RelPath", str)    # relative to the project root
 Colour = NewType("Colour", str)      # a validated CSS colour
 DataUri = NewType("DataUri", str)    # an embedded picture
 Percent = NewType("Percent", float)  # a bar's length over its scale
+Words = NewType("Words", int)        # words that show before any tap
 Kind = Literal["aim", "measure", "free"]
 Form = Literal["fact", "file", "cite", "date", "objective"]      # a range of dates is a "date"
 Place = Literal["left", "right", "fold", "gap"]
 Style = Literal["", "small", "sub", "heading", "rail"]
 
+WORD_CAP = Words(550)                # visible words of a page; kit.toml may only lower it
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
@@ -184,12 +191,13 @@ class OverviewError(Exception):
     """What refuses a build: one line per problem, each naming the section, the entry and the cause."""
 
     def __init__(self, *problems: str, coverage: tuple[str, ...] = (), typed: tuple["Value", ...] | None = None,
-                 terms: tuple[str, ...] = ()):
+                 terms: tuple[str, ...] = (), words: tuple[tuple[str, int], ...] = (), cap: Words = WORD_CAP):
         super().__init__("\n".join(problems))
         self.problems = problems
         self.coverage = coverage         # the measure list, where the Objective could be read
         self.typed = typed               # the cite entries, where [values] could be read
         self.terms = terms               # the accepted terms
+        self.words, self.cap = words, cap    # visible words by part, where the page could be rendered
 
 
 @dataclass(frozen=True)
@@ -305,6 +313,8 @@ class Model:
     quoted: tuple[Value, ...]        # the objective entries
     terms: tuple[str, ...]           # the accepted terms
     refs: dict[str, str]             # each fact's code and result file (path[#Lnn]) as markdown
+    words: tuple[tuple[str, int], ...] = ()     # visible words of the headline and of each section
+    cap: Words = WORD_CAP
 
 
 def digest(data: str) -> Hash:
@@ -947,6 +957,21 @@ def forbidden(where: str, text: str, patterns: list[re.Pattern]) -> list[str]:
     return found
 
 
+def word_cap(kit: dict) -> Words:
+    """The page's cap: WORD_CAP, or the lower [overview] word_cap of kit.toml."""
+    given = kit.get("word_cap", WORD_CAP)
+    if type(given) is not int or not 0 < given <= WORD_CAP:
+        raise OverviewError(f"kit.toml [overview] word_cap = {given!r}: it may only lower the cap of {WORD_CAP} words")
+    return Words(given)
+
+
+def word_lines(words: tuple[tuple[str, int], ...], cap: Words) -> list[str]:
+    """What `check` and `build` print about the page's length."""
+    if not words:
+        return []
+    return [f"visible words: {sum(n for _, n in words)} of {cap}"] + [f"  {part}: {n}" for part, n in words]
+
+
 def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ()) -> Model:
     """The checked page of the project at `root`; OverviewError lists every problem."""
     root = root.resolve()
@@ -976,7 +1001,8 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
             problems.append(f"[overview] colours: {key} = {css!r} is not #rgb, #rrggbb or a colour name")
 
     patterns = [re.compile(p) for p in ABSOLUTE]
-    kit_forbid = config.load(root).get("overview", {}).get("forbid", []) if (root / "kit.toml").is_file() else []
+    kit = config.load(root).get("overview", {}) if (root / "kit.toml").is_file() else {}
+    kit_forbid, cap = kit.get("forbid", []), word_cap(kit)
     for p in (*forbid, *kit_forbid):
         try:
             patterns.append(re.compile(p))
@@ -1110,14 +1136,18 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
     typed = tuple(v for v in ordered if v.form in ("cite", "date"))
     from_objective = tuple(v for v in ordered if v.form == "objective")
     model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, typed, from_objective, tuple(terms),
-                  references(root, values, facts))
+                  references(root, values, facts), cap=cap)
     if not problems:
-        from studykit.overview_page import render_html, render_sources      # it imports this module's records
+        from studykit.overview_page import render_html, render_sources, word_counts    # it imports this module
+        model = dataclasses.replace(model, words=word_counts(model))
+        total = sum(n for _, n in model.words)
+        if total > cap:
+            problems.append(f"page: {total} visible words, more than {cap}: fold or cut text")
         page = html.unescape(PAYLOAD.sub('src=""', render_html(model)))
         for name, text in ((PAGE, page), (SOURCES, MADE_LINK.sub("]", render_sources(model)))):
             problems += forbidden(name, text, patterns)
     if problems:
-        raise OverviewError(*problems, coverage=coverage, typed=typed, terms=tuple(terms))
+        raise OverviewError(*problems, coverage=coverage, typed=typed, terms=tuple(terms), words=model.words, cap=cap)
     return model
 
 
@@ -1250,12 +1280,14 @@ def main(argv: list[str]) -> int:
                 print(f"measure: {line}")
             if e.typed is not None:
                 print(*typed_lines(e.typed, e.terms), sep="\n")
+            for line in word_lines(e.words, e.cap):
+                print(line)
         print(e, file=sys.stderr)
         return 1
     for line in model.coverage:
         print(f"measure: {line}")
     if a.command != "confirm":
-        print(*typed_lines(model.typed, model.terms), sep="\n")
+        print(*typed_lines(model.typed, model.terms), *word_lines(model.words, model.cap), sep="\n")
     for s in model.sections:
         if s.marks:
             print(f"check the wording: section {s.id}: {', '.join(s.marks)}")
