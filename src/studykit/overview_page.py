@@ -5,8 +5,8 @@ import math
 import re
 from html.parser import HTMLParser
 
-from studykit.overview import (Bar, Bars, Block, CITED, Compare, CompareRow, END_SUP, SUP, WORD, Flow, Fold, Form, Grid,
-                               Image, Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, Value, bare)
+from studykit.overview import (Bar, Bars, Block, CITED, Compare, CompareRow, END_SUP, SUP, Flow, Fold, Form, Grid,
+                               Image, Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, Value, bare, count_words)
 
 
 # The approved page shell.
@@ -313,14 +313,26 @@ def visible_words(page: str) -> int:
     reader = Visible()
     reader.feed(page)
     reader.close()
-    return len(WORD.findall("".join(reader.out)))
+    return count_words("".join(reader.out))
+
+
+def picture_words(blocks: tuple[Block, ...]) -> int:
+    """The words drawn as text in the pictures of a section that show before any tap."""
+    total = 0
+    for b in blocks:
+        if isinstance(b, Picture):
+            total += b.image.words
+        elif isinstance(b, Flow):
+            total += sum(i.words for step in b.steps for i in step.images)
+    return total
 
 
 def word_counts(model: Model) -> tuple[tuple[str, int], ...]:
     """(part, visible words) for the headline and each section; their sum is the page's."""
     parts = [("headline", visible_words(headline(model)))]
     numbers = numbering(model)
-    parts += [(s.id, visible_words(render_section(s, numbers.get(s.id)))) for s in model.sections]
+    parts += [(s.id, visible_words(render_section(s, numbers.get(s.id)))
+               + (0 if s.place == "fold" else picture_words(s.body))) for s in model.sections]
     return tuple(parts)
 
 

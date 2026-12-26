@@ -64,12 +64,14 @@ plan/overview.toml:
     type = "flow"                      # steps = [{ text, images = [{ file, alt, label, produced_by }] }]; the
                                        #   first is the input, the last the output, the tool numbers the others.
                                        #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
-                                       #   on a phone), at most 8 words and one picture each
+                                       #   on a phone), at most 8 words (its picture's label among them) and one
+                                       #   picture each
 
 In any text, `**bold**`, `*italic*`, and lines all starting "- " make a list. `value` and `values` name
 [values] entries; a bar's length is its number over `top` (an entry name or a list of names, their maximum
 taken; without it the largest item). `format` prints a bar's number; without it the entry's text is used.
-A picture is a PNG or SVG inside the project, tracked by git, or made by the tracked script `produced_by`
+A picture is a whole PNG, or an SVG holding only drawing elements, "#..." links and embedded PNG or JPEG images
+(no script, event attribute, foreignObject or remote url()), of at most 2,000,000 bytes, inside the project, tracked by git, or made by the tracked script `produced_by`
 (.py, .sh, .R, .jl, .ipynb or executable). Empty texts, tables, flows and folds are refused.
 A section's values_hash covers its table in overview.toml (the two hashes aside), each value it shows, as
 shown, and the bytes of its pictures.
@@ -102,8 +104,9 @@ project is read. A section's date is the latest commit date of its result files 
 not refused.
 
 A page shows at most 550 visible words of the writer's (kit.toml `[overview] word_cap` may only lower that): the
-words outside folds plus each fold's summary, a word being `\w[\w.,'-]*`; not style, script, title, SVG or alt
-text, nor what the tool adds by itself (the "results saved DATE" line with any "(uncommitted changes)", and the
+words outside folds plus each fold's summary, a word being `\w[\w.,'-]*`, split where "," or "_" joins letters
+and where hyphens join three or more parts; the <text> of a shown SVG picture included; not style, script, title or
+alt text, nor what the tool adds by itself (the "results saved DATE" line with any "(uncommitted changes)", and the
 "check the wording" badges). `check` and `build` print the total and each section's count.
 
 A picture may instead say `draw = "scripts/fig.py"` and `data = ["results/a.json"]`, with `format = "png"` (the
@@ -129,6 +132,7 @@ a top-level directory name (tmp, usr, var, ...). "/home/", "/mnt/" and "/Users/"
 character, outside a URL with a scheme.
 
 Known gaps
+- A hyphenated pair of words counts as one, so pairs can at most halve the count; "." and "'" join words too.
 - Number words, and the digits of scripts that str.isnumeric misses, are not refused.
 - A short token after a slash, such as "/sw", reads as a unit, so it is not refused as an absolute path.
 - "$HOME/x" and a drive-relative "c:data" are not refused as paths.
@@ -155,6 +159,9 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.parse
+import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NewType
@@ -177,8 +184,12 @@ Better = Literal["", "lower", "higher"]
 Scale = Literal["sequential", "diverging"]
 
 WORD_CAP = Words(550)                # visible words of a page; kit.toml may only lower it
-WORD = re.compile(r"\w[\w.,'-]*")      # what counts as a word
+WORD = re.compile(r"\w[\w.,'-]*")      # a token; count_words splits those that join words
+LETTER = r"[^\W\d_]"
+JOINER = re.compile(rf"(?<={LETTER})-*[,_][,_-]*(?={LETTER})")      # "," or "_" between letters parts two words
+HYPHEN = re.compile(rf"(?<={LETTER})-+(?={LETTER})")               # a hyphen does in a chain of three parts or more
 ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
+PICTURE_BYTES = 2_000_000            # the largest picture a page takes
 SERIES = (Colour("#0072b2"), Colour("#999999"))      # ours and theirs, where compare names no colours
 GAP_WORDS = 40                       # a gap note shorter than this needs no visual
 DRAW_TIMEOUT = 120                   # seconds a drawing script may take
@@ -262,6 +273,7 @@ class Image:
     uri: DataUri
     alt: str
     label: str
+    words: int = 0                   # in the <text> elements of an SVG
 
 
 @dataclass(frozen=True)
@@ -640,6 +652,16 @@ def key_order(keys: list[str], what: str) -> list[str]:
     return sorted(keys, key=float)
 
 
+def count_words(text: str) -> int:
+    """The words of a text: "a,b" and "a_b" are two, "far-edge" one and "a-b-c" three; "1,000" and "C-12" one."""
+    total = 0
+    for token in WORD.findall(text):
+        for piece in JOINER.split(token):
+            joins = len(HYPHEN.findall(piece))
+            total += 1 + (joins if joins > 1 else 0)
+    return total
+
+
 def shown(value: object, spec: str | None) -> str:
     """A cell as page text, formatted with `spec`; a text cell with a spec is read as a number first."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)) or value == "":
@@ -797,6 +819,106 @@ def run_drawing(root: Path, rel: str, form: str) -> bytes:
         return out.read_bytes()
 
 
+# --- pictures ----------------------------------------------------------------------------------
+
+def png_fault(raw: bytes) -> str | None:
+    """Why these bytes are not a whole PNG, chunk by chunk to IEND; None where they are."""
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "no PNG signature"
+    at, kinds = 8, []
+    while at < len(raw) and kinds[-1:] != [b"IEND"]:
+        end = at + 12 + int.from_bytes(raw[at:at + 4], "big")
+        if end > len(raw):
+            return "cut short"
+        if zlib.crc32(raw[at + 4:end - 4]) != int.from_bytes(raw[end - 4:end], "big"):
+            return "a chunk's CRC is wrong"
+        kinds.append(raw[at + 4:at + 8])
+        at = end
+    if kinds[-1:] != [b"IEND"]:
+        return "cut short"
+    if kinds[0] != b"IHDR" or b"IDAT" not in kinds:
+        return "no header or no image data"
+    return "bytes after IEND" if at != len(raw) else None
+
+
+SVG_NS, XLINK = "http://www.w3.org/2000/svg", "{http://www.w3.org/1999/xlink}"
+SVG_ELEMENTS = frozenset(
+    "svg g defs path use image style metadata title desc clipPath mask pattern linearGradient radialGradient stop "
+    "filter feBlend feColorMatrix feComposite feFlood feGaussianBlur feMerge feMergeNode feOffset rect circle ellipse "
+    "line polyline polygon text tspan marker symbol".split())
+SVG_ATTRIBUTES = frozenset(
+    "id class d x y x1 y1 x2 y2 cx cy r rx ry fx fy dx dy width height viewBox version baseProfile preserveAspectRatio "
+    "points transform style type color display visibility overflow opacity fill fill-opacity fill-rule stroke "
+    "stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset "
+    "stop-color stop-opacity offset clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits filter "
+    "filterUnits primitiveUnits in in2 k1 k2 k3 k4 operator mode values result stdDeviation flood-color "
+    "flood-opacity gradientUnits gradientTransform spreadMethod patternUnits patternContentUnits patternTransform "
+    "shape-rendering text-rendering image-rendering font font-family font-size font-weight font-style font-variant "
+    "font-stretch text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing "
+    "textLength lengthAdjust rotate marker marker-start marker-mid marker-end markerWidth markerHeight markerUnits "
+    "orient refX refY vector-effect paint-order role aria-label".split()
+) | {"{http://www.w3.org/XML/1998/namespace}space", "{http://www.w3.org/XML/1998/namespace}lang"}
+METADATA_NS = ("http://www.w3.org/1999/02/22-rdf-syntax-ns#", "http://purl.org/dc/elements/1.1/",
+               "http://creativecommons.org/ns#")
+DATA_IMAGE = re.compile(r"data:image/(png|jpeg);base64,[A-Za-z0-9+/=\s]*")
+
+
+def remote_css(text: str, sheet: bool) -> bool:
+    """Whether CSS (a style sheet or a style attribute if `sheet`, else an attribute) could fetch something."""
+    if "\\" in text or (sheet and ("@" in text or "//" in text or "image-set" in text.lower())):
+        return True
+    return any(not m.group(1).startswith("#") for m in re.finditer(r"url\s*\(\s*['\"]?\s*([^\s'\")]*)", text, re.I))
+
+
+def svg_fault(root: ET.Element) -> str | None:
+    """The first thing in a parsed SVG that the page does not take: only drawing elements and attributes, links
+    inside the picture ("#...") and embedded PNG or JPEG images; no script, event, foreignObject or remote url()."""
+    def walk(element: ET.Element, inside_metadata: bool) -> str | None:
+        space, _, name = element.tag.rpartition("}")
+        space = space.lstrip("{")
+        if inside_metadata:
+            if space not in METADATA_NS:
+                return f"element <{name}> in metadata"
+        elif space not in ("", SVG_NS) or name not in SVG_ELEMENTS:
+            return f"element <{name}>"
+        for key, value in element.attrib.items():
+            if key in ("href", f"{XLINK}href"):
+                local = DATA_IMAGE.fullmatch(value) if name == "image" else value.startswith("#")
+                if inside_metadata or not local:
+                    return f"a link from <{name}> to {value[:60]!r}"
+                continue
+            if inside_metadata:
+                if key.rpartition("}")[0].lstrip("{") not in METADATA_NS:
+                    return f"attribute {key!r} in metadata"
+            elif key not in SVG_ATTRIBUTES:
+                return f"attribute {key.rpartition('}')[2]!r} of <{name}>"
+            if remote_css(value, key == "style"):
+                return f"{key!r} of <{name}> could fetch something"
+        if name == "style" and remote_css("".join(element.itertext()), True):
+            return "a <style> that could fetch something"
+        for child in element:
+            if fault := walk(child, inside_metadata or name == "metadata"):
+                return fault
+        return None
+
+    if root.tag not in ("svg", f"{{{SVG_NS}}}svg"):
+        return "a root that is not <svg>"
+    return walk(root, False)
+
+
+def svg_words(root: ET.Element) -> int:
+    """The words of an SVG's <text> elements, a word split over <tspan>s counted once."""
+    return sum(count_words("".join(e.itertext())) for e in root.iter() if e.tag.rpartition("}")[2] == "text")
+
+
+def svg_strings(root: ET.Element) -> str:
+    """What a reader or a scraper gets from an SVG: its text joined as drawn and its attribute values, embedded
+    images aside, each also URL-decoded."""
+    said = ["".join(root.itertext())]
+    said += [v for e in root.iter() for v in e.attrib.values() if not v.startswith("data:image/")]
+    return "\n".join(dict.fromkeys([*said, *map(urllib.parse.unquote, said)]))
+
+
 # --- sections ----------------------------------------------------------------------------------
 
 def is_name(term: str) -> bool:
@@ -896,11 +1018,11 @@ class Reader:
             if script.suffix not in SCRIPTS and not script.stat().st_mode & 0o111:
                 raise OverviewError(f"produced_by {maker} is not a script ({', '.join(SCRIPTS)} or executable)")
         raw = path.read_bytes()
-        uri = self.embed(raw, path.suffix.lower(), rel)
+        uri, inside = self.embed(raw, path.suffix.lower(), rel)
         alt = self.alt(data, rel)
         self.cited.add((f"file {rel}", hashlib.sha256(raw).hexdigest()[:16]))
         self.pictures.append(f"picture `{rel}`" + (f", produced by `{maker}`" if maker else ""))
-        return Image(uri, alt, label)
+        return Image(uri, alt, label, inside)
 
     def alt(self, data: dict, what: str) -> str:
         alt = bare(self.prose(data["alt"]))
@@ -908,9 +1030,15 @@ class Reader:
             raise OverviewError(f"picture {what}: 'alt' must not be empty")
         return alt
 
-    def embed(self, raw: bytes, suffix: str, what: str) -> DataUri:
-        """A PNG or SVG as a data URI; an SVG's text is searched for forbidden patterns."""
+    def embed(self, raw: bytes, suffix: str, what: str) -> tuple[DataUri, int]:
+        """A whole PNG, or an SVG with nothing active or remote, as a data URI with the words drawn as text in
+        it; an SVG's text is searched for forbidden patterns."""
+        if len(raw) > PICTURE_BYTES:
+            raise OverviewError(f"picture {what} is {len(raw):,} bytes, more than {PICTURE_BYTES:,}")
+        words = 0
         if suffix == ".png" and raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            if fault := png_fault(raw):
+                raise OverviewError(f"picture {what} is not a PNG or SVG file that is whole: {fault}")
             mime = "image/png"
         elif suffix == ".svg" and b"<svg" in raw:
             mime = "image/svg+xml"
@@ -920,9 +1048,20 @@ class Reader:
                 raise OverviewError(f"picture {what} is not UTF-8 text: {e}") from e
             if bad := forbidden(f"inside picture {what}", inside, self.patterns):
                 raise OverviewError(*bad)
+            if re.search(rb"<!ENTITY|<\?xml-stylesheet|<!DOCTYPE[^>]*\[", raw):
+                raise OverviewError(f"picture {what}: an entity, style sheet or DTD subset is not allowed")
+            try:
+                root = ET.fromstring(raw)
+            except (ET.ParseError, ValueError, LookupError) as e:
+                raise OverviewError(f"picture {what} is not a PNG or SVG file that parses: {e}") from e
+            if fault := svg_fault(root):
+                raise OverviewError(f"picture {what}: {fault} is not allowed in an SVG")
+            if bad := forbidden(f"inside picture {what}", svg_strings(root), self.patterns):
+                raise OverviewError(*bad)
+            words = svg_words(root)
         else:
             raise OverviewError(f"picture {what} is not a PNG or SVG file")
-        return DataUri(f"data:{mime};base64,{base64.b64encode(raw).decode()}")
+        return DataUri(f"data:{mime};base64,{base64.b64encode(raw).decode()}"), words
 
     def drawn(self, data: dict) -> Image:
         """The picture a tracked script of the project draws from tracked data files; run only when drawing."""
@@ -944,9 +1083,9 @@ class Reader:
             self.undrawn = True
             return Image(DataUri(""), alt, "")
         raw = run_drawing(self.root, rel, form)
-        uri = self.embed(raw, f".{form}", f"drawn by {rel}")
+        uri, inside = self.embed(raw, f".{form}", f"drawn by {rel}")
         self.cited.add((f"drawn by {rel}", hashlib.sha256(raw).hexdigest()[:16]))
-        return Image(uri, alt, "")
+        return Image(uri, alt, "", inside)
 
     # --- bars
 
@@ -1249,7 +1388,7 @@ class Reader:
                     images.append(self.image(i, self.prose(i.get("label", ""))))
                 said = self.required(step["text"], "step")
                 if row:
-                    if (count := len(WORD.findall(bare(said)))) > BOX_WORDS:
+                    if (count := count_words(" ".join(map(bare, (said, *(i.label for i in images)))))) > BOX_WORDS:
                         raise OverviewError(f"a box of a flow in a row says {count} words, more than {BOX_WORDS}")
                     if len(images) > 1:
                         raise OverviewError("a box of a flow in a row takes one picture")

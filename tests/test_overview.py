@@ -3,12 +3,14 @@ Every expected value is written by hand; hashes are recomputed here from their d
 import base64
 import hashlib
 import html
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import tomllib
+import zlib
 from pathlib import Path
 
 import pytest
@@ -415,7 +417,16 @@ def test_confirm_refuses_an_unknown_section_and_a_broken_project(tmp_path):
 
 # === the approved layout: elements ==============================================================
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"first picture"
+def png(tag: bytes = b"first picture") -> bytes:
+    """A whole one-pixel grey PNG that carries `tag` in a text chunk."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    head = (1).to_bytes(4, "big") * 2 + bytes([8, 0, 0, 0, 0])
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"tEXt", b"n\0" + tag) + chunk(b"IDAT", zlib.compress(b"\0\0"))
+            + chunk(b"IEND", b""))
+
+
+PNG = png()
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'
 BAR_CSV = "arm,edge\npet,0.25\nplan,1.0\nbig,2.0\n"
 LOOK = """[overview]
@@ -686,7 +697,7 @@ def test_a_bar_top_and_a_picture_enter_the_hash(tmp_path):
     assert "its text or values changed" in run(repo, "check").stdout
     (repo / "results/bar.csv").write_text(BAR_CSV)
     assert "check the wording" not in run(repo, "check").stdout
-    (repo / "figures/a.png").write_bytes(PNG + b"changed")
+    (repo / "figures/a.png").write_bytes(png(b"changed"))
     assert "its text or values changed" in run(repo, "check").stdout
 
 
@@ -751,8 +762,8 @@ def test_a_measure_no_block_claims_is_listed_as_no_block(tmp_path):
 # --- forbidden text and data URIs ----------------------------------------------------------------
 
 def test_data_uri_payloads_are_not_searched(tmp_path):
-    data = PNG[:8] + b"x" + base64.b64decode("/" + "home/aa")
-    assert "/" + "home/" in base64.b64encode(data).decode()
+    payload = base64.b64decode("/" + "home/aa")
+    data = next(d for d in (png(b"x" * pad + payload) for pad in range(3)) if "/" + "home/" in base64.b64encode(d).decode())
     repo = look(tmp_path, PICTURE, files={"figures/a.png": data})
     assert "/" + "home/" in built(repo, "--forbid", "iVBOR")
     (line, *_) = refused(repo, "--forbid", "A slic[e]")
@@ -1619,7 +1630,7 @@ def test_draw_build_runs_the_script_and_check_does_not(tmp_path):
 
 
 def test_draw_makes_a_png_by_default(tmp_path):
-    script = 'import sys\nopen(sys.argv[1], "wb").write(b"\\x89PNG\\r\\n\\x1a\\nabc")\n'
+    script = f'import sys\nopen(sys.argv[1], "wb").write({PNG!r})\n'
     page = built(drawing(tmp_path, script, DRAWN.replace('format = "svg"\n', "")))
     assert "data:image/png;base64," in page
 
@@ -1968,3 +1979,119 @@ def test_grid_key_refusals(tmp_path, data, said):
 def test_grid_legend_has_no_negative_zero(tmp_path, data):
     page = built(mapped(tmp_path, grid('scale = "diverging"\nformat = ".1f"\n'), data))
     assert "<span>-0.0</span>" not in page and "<span>0.0</span>" in page
+
+
+# --- build 8: pictures are whole, hold nothing active, and their words count ---------------------------------
+
+SVG_NS = 'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+TRACKED = '[[section.body]]\ntype = "picture"\nfile = "f.svg"\ncaption = "A map"\nalt = "a map"\n'
+
+
+def with_svg(tmp_path: Path, inside: str) -> Path:
+    return project(tmp_path, body(TRACKED), {"f.svg": f"<svg {SVG_NS}>{inside}</svg>"})
+
+
+@pytest.mark.parametrize("data, said", [
+    (png()[:8], "cut short"), (png()[:-6], "cut short"), (png() + b"tail", "after IEND"),
+    (png()[:-5] + b"\0" + png()[-4:], "CRC"), (png()[:33] + png()[-12:], "no image data")])
+def test_picture_a_broken_png_is_refused(tmp_path, data, said):
+    lines = refused(look(tmp_path, PICTURE, files={"figures/a.png": data}))
+    assert any("figures/a.png" in l and said in l for l in lines), lines
+
+
+@pytest.mark.parametrize("text", ['<svg><g><path d="M0', "Error: no <svg made", "<html><svg/></html>",
+                                  '<!DOCTYPE svg [<!ENTITY a "b">]><svg>&a;</svg>',
+                                  '<?xml-stylesheet href="https://e.example/a.css"?><svg/>'])
+def test_picture_a_broken_or_foreign_svg_is_refused(tmp_path, text):
+    lines = refused(project(tmp_path, body(TRACKED), {"f.svg": text}))
+    assert any("f.svg" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("inside", [
+    "<script>alert(1)</script>", '<g onload="alert(1)"/>', '<image href="https://e.example/x.png"/>',
+    '<use xlink:href="https://e.example/x.svg#a"/>', '<image xlink:href="data:image/svg+xml;base64,PHN2Zy8+"/>',
+    '<foreignObject><iframe src="https://e.example"/></foreignObject>', '<a href="https://e.example"><g/></a>',
+    "<style>@import url(https://e.example/a.css);</style>", "<style>g{fill:url(https://e.example/a)}</style>",
+    r"<style>g{fill:\75rl(https://e.example/a)}</style>", '<g style="fill: URL( \'https://e.example/a\' )"/>',
+    '<rect fill="url(https://e.example/a#b)"/>', '<set attributeName="href" to="https://e.example"/>',
+    '<animate attributeName="x"/>', '<metadata><g/></metadata>', '<g xmlns="http://www.w3.org/1999/xhtml"/>'])
+def test_picture_an_svg_with_anything_active_or_remote_is_refused(tmp_path, inside):
+    lines = refused(with_svg(tmp_path, inside))
+    assert any("f.svg" in l and "not allowed" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("inside", ["<text>/ho<tspan>me/bob/x</tspan></text>", "<desc>file%3A%2F%2F%2Fhome%2Fbob</desc>",
+                                    '<g id="%2Fsrv%2Fdata%2Fx"/>', "<text>/s<tspan>rv/data/x</tspan></text>"])
+def test_picture_a_path_split_or_url_encoded_is_found(tmp_path, inside):
+    lines = refused(with_svg(tmp_path, inside))
+    assert any("forbidden" in l for l in lines), lines
+
+
+def matplotlib_svg(tmp_path: Path) -> str:
+    """A figure with most of what matplotlib writes; a saved sample of its elements where it is not installed."""
+    if importlib.util.find_spec("matplotlib") is None:
+        return (f'<svg {SVG_NS} width="4pt" height="4pt" viewBox="0 0 4 4" version="1.1"><metadata/>'
+                '<defs><style type="text/css">*{stroke-linejoin: round}</style><path id="m" d="M 0 0" style="stroke: #000"/>'
+                '<clipPath id="c"><rect x="0" y="0" width="1" height="1"/></clipPath></defs>'
+                '<g clip-path="url(#c)"><use xlink:href="#m" x="1" y="1"/></g></svg>')
+    script = tmp_path / "make.py"
+    script.write_text('import sys\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\n'
+                      'import numpy as np\nx = np.arange(1, 9)\nfig, axs = plt.subplots(2, 3)\n'
+                      'a = axs[0, 0]; a.plot(x, x, "o--", label="a"); a.legend(); a.set_xlabel("x (mm)")\n'
+                      'im = axs[0, 1].imshow(np.outer(x, x)); fig.colorbar(im, ax=axs[0, 1])\n'
+                      'axs[0, 2].scatter(x, x, c=x); axs[0, 2].set_yscale("log")\n'
+                      'axs[1, 0].bar(x, x, hatch="//"); axs[1, 1].contourf(np.outer(x, x))\n'
+                      'axs[1, 2].pcolormesh(np.outer(x, x), shading="gouraud"); axs[1, 2].annotate("$a^2$", (1, 1), (3, 3), '
+                      'arrowprops={"arrowstyle": "->"})\nfor kind in ("path", "none"):\n'
+                      '    plt.rcParams["svg.fonttype"] = kind\n    fig.savefig(f"{sys.argv[1]}/{kind}.svg")\n')
+    subprocess.run([sys.executable, str(script), str(tmp_path)], check=True, capture_output=True)
+    return (tmp_path / "none.svg").read_text() + "\0" + (tmp_path / "path.svg").read_text()
+
+
+def test_picture_a_matplotlib_svg_is_accepted(tmp_path):
+    for n, figure in enumerate(matplotlib_svg(tmp_path).split("\0")):
+        (tmp_path / str(n)).mkdir()
+        r = run(project(tmp_path / str(n), body(TRACKED), {"f.svg": figure}), "check")
+        assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("name", ["f.svg", "figures/a.png"])
+def test_picture_over_two_megabytes_is_refused(tmp_path, name):
+    if name == "f.svg":
+        lines = refused(with_svg(tmp_path, " " * 2_000_000))
+    else:
+        lines = refused(look(tmp_path, PICTURE, files={name: png(b"x" * 2_000_000)}))
+    assert any("bytes, more than 2,000,000" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("text, n", [
+    ("carbon-ion", 1), ("far-edge", 1), ("state-of-the-art", 4), ("a-b-c", 3), ("word,word", 2), ("word_word", 2),
+    ("a,b_c-d", 3), ("1,000", 1), ("C-12", 1), ("Geant4-truth", 1), ("e.g.", 1), ("it's", 1)])
+def test_words_joined_words_are_told_apart(text, n):
+    from studykit.overview import count_words
+    assert count_words(text) == n
+
+
+@pytest.mark.parametrize("join", [",", "_", "-"])
+def test_words_two_thousand_joined_words_are_over_the_cap(tmp_path, join):
+    r = run(project(tmp_path, sub("Find the dose.", join.join(["word"] * 2000))), "check")
+    assert r.returncode == 1 and "more than 550" in r.stderr, r.stdout + r.stderr
+
+
+def test_words_inside_a_picture_count(tmp_path):
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir(), (tmp_path / "c").mkdir()
+    none = words(with_svg(tmp_path / "a", "<g/>"))["dose"]
+    some = words(with_svg(tmp_path / "b", "<text>one two <tspan>three</tspan></text><text>four</text>"))["dose"]
+    assert some == none + 4
+    script = f"import sys\nopen(sys.argv[1],'w').write('<svg {SVG_NS}><text>' + 'word ' * 2000 + '</text></svg>')\n".replace(
+        SVG_NS, SVG_NS.replace('"', "\\\""))
+    r = run(drawing(tmp_path / "c", script), "build")
+    assert r.returncode == 1 and "more than 550" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("label, code", [("five six seven", 0), ("five six seven eight nine", 1)])
+def test_row_flow_counts_its_picture_label_in_the_eight_words(tmp_path, label, code):
+    element = row_flow("a", "b", "c").replace('{ text = "a" }', '{ text = "one two three four", images = '
+                                              f'[{{ file = "f.svg", alt = "x", label = "{label}" }}] }}')
+    r = run(project(tmp_path, body(element.strip()), {"f.svg": f"<svg {SVG_NS}/>"}), "check")
+    assert r.returncode == code, r.stdout + r.stderr
