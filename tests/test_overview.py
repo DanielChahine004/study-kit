@@ -1495,3 +1495,34 @@ def test_words_kit_toml_may_only_lower_the_cap(tmp_path, cap, said):
     repo = project(tmp_path, files={"kit.toml": f"[overview]\nword_cap = {cap}\n"})
     lines = refused(repo)
     assert any(said in l for l in lines), lines
+
+
+# --- build 7: the model as a row of boxes ----------------------------------------------------------
+
+def row_flow(*labels: str) -> str:
+    """A [[section.body]] flow in a row, one box per label."""
+    boxes = ", ".join(f"{{ text = {json.dumps(t)} }}" for t in labels)
+    return f'\n\n[[section.body]]\ntype = "flow"\nrow = true\nsteps = [{boxes}]\n'
+
+
+DOSE = "text = 'The dose error is {dose} percent.'"
+
+
+def test_row_flow_draws_boxes_in_a_row_and_escapes_them(tmp_path):
+    page = built(project(tmp_path, sub(DOSE, DOSE + row_flow("PET <in>", "fit the {dose} model", "dose <map>"))))
+    assert '<ol class="flow row">' in page
+    assert "fit the 2.6 model" in page and "PET &lt;in&gt;" in page and "dose &lt;map&gt;" in page
+
+
+@pytest.mark.parametrize("labels, said", [(("a", "b"), "not 2"), (tuple("abcdefg"), "not 7"),
+                                          (("a", "one two three four five six seven eight nine", "c"), "9 words")])
+def test_row_flow_keeps_its_boxes_few_and_short(tmp_path, labels, said):
+    lines = refused(project(tmp_path, sub(DOSE, DOSE + row_flow(*labels))))
+    assert any(l.startswith("section dose: ") and said in l for l in lines), lines
+
+
+def test_row_flow_takes_one_picture_a_box(tmp_path):
+    image = '{ file = "f.svg", alt = "a picture" }'
+    body = row_flow("a", "b", "c").replace('{ text = "a" }', f'{{ text = "a", images = [{image}, {image}] }}')
+    lines = refused(project(tmp_path, sub(DOSE, DOSE + body), {"f.svg": "<svg/>"}))
+    assert any("one picture" in l for l in lines), lines

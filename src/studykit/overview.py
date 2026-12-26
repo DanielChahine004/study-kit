@@ -51,7 +51,9 @@ plan/overview.toml:
     type = "picture"                   # file, caption, alt; half = true, width = 460, produced_by = "x.py"
     type = "fold"                      # summary; body = the nested elements ([[section.body.body]])
     type = "flow"                      # steps = [{ text, images = [{ file, alt, label, produced_by }] }]; the
-                                       #   first is the input, the last the output, the tool numbers the others
+                                       #   first is the input, the last the output, the tool numbers the others.
+                                       #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
+                                       #   on a phone), at most 8 words and one picture each
 
 In any text, `**bold**`, `*italic*`, and lines all starting "- " make a list. `value` and `values` name
 [values] entries; a bar's length is its number over `top` (an entry name or a list of names, their maximum
@@ -141,6 +143,8 @@ Place = Literal["left", "right", "fold", "gap"]
 Style = Literal["", "small", "sub", "heading", "rail"]
 
 WORD_CAP = Words(550)                # visible words of a page; kit.toml may only lower it
+WORD = re.compile(r"\w[\w.,'-]*")      # what counts as a word
+ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
@@ -278,6 +282,7 @@ class Step:
 @dataclass(frozen=True)
 class Flow:
     steps: tuple[Step, ...]
+    row: bool = False                # short boxes side by side (a column on a phone)
 
 
 Block = Text | Bars | Table | Picture | Fold | Flow
@@ -906,9 +911,12 @@ class Reader:
                 raise OverviewError("empty fold")
             return Fold(self.prose(data["summary"]), self.body(data["body"]))
         if kind == "flow":
-            table(data, "flow", {"type": str, "steps": list}, {})
+            table(data, "flow", {"type": str, "steps": list}, {"row": bool})
             if not data["steps"]:
                 raise OverviewError("empty flow")
+            row = data.get("row", False)
+            if row and not ROW_BOXES[0] <= len(data["steps"]) <= ROW_BOXES[1]:
+                raise OverviewError(f"a flow in a row has {ROW_BOXES[0]} to {ROW_BOXES[1]} boxes, not {len(data['steps'])}")
             steps = []
             for raw in data["steps"]:
                 step = table(raw, "step", {"text": str}, {"images": list})
@@ -916,8 +924,14 @@ class Reader:
                 for i in step.get("images", []):
                     table(i, "image", {"file": str, "alt": str}, {"label": str, "produced_by": str})
                     images.append(self.image(i, self.prose(i.get("label", ""))))
-                steps.append(Step(self.required(step["text"], "step"), tuple(images)))
-            return Flow(tuple(steps))
+                said = self.required(step["text"], "step")
+                if row:
+                    if (count := len(WORD.findall(bare(said)))) > BOX_WORDS:
+                        raise OverviewError(f"a box of a flow in a row says {count} words, more than {BOX_WORDS}")
+                    if len(images) > 1:
+                        raise OverviewError("a box of a flow in a row takes one picture")
+                steps.append(Step(said, tuple(images)))
+            return Flow(tuple(steps), row)
         raise OverviewError(f"type {kind!r} is not text, bars, table, picture, fold or flow")
 
     def body(self, elements: list) -> tuple[Block, ...]:

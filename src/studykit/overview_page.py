@@ -4,8 +4,8 @@ import html
 import re
 from html.parser import HTMLParser
 
-from studykit.overview import (Bars, Block, CITED, END_SUP, SUP, Flow, Fold, Form, Image, Model, Picture, Section, Style,
-                               Table, Text, UNCOMMITTED, Value, bare)
+from studykit.overview import (Bars, Block, CITED, END_SUP, SUP, WORD, Flow, Fold, Form, Image, Model, Picture, Section,
+                               Style, Table, Text, UNCOMMITTED, Value, bare)
 
 
 # The approved page shell.
@@ -30,6 +30,9 @@ table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}th,td{te
 .in{background:#eef3f7}.st{background:#f6f1e8}.out{background:#eaf4ec;margin-bottom:0!important}
 .in{display:flex;gap:8px;align-items:center}.th{display:flex;gap:4px;text-align:center;font-size:12px;flex:none}.th img{width:70px}
 .out{display:flex;gap:10px;align-items:center}.out img{width:70px;margin:0;flex:none}
+@media(min-width:600px){.flow.row{display:flex;gap:16px;align-items:stretch}.flow.row li{flex:1 1 0;min-width:0;margin:0;text-align:center}
+.flow.row li:not(:last-child):after{content:"\\2192";left:auto;right:-15px;bottom:auto;top:50%;transform:translateY(-50%)}
+.flow.row .in,.flow.row .out{flex-direction:column;justify-content:center}.flow.row .th{justify-content:center}}
 .gap{background:#fff4d6;border-radius:10px;padding:8px 10px;margin:0 0 8px}.gap p{margin:0}
 ul.n{padding-left:18px;margin:6px 0}ul.n li{margin:4px 0}
 .rail{border-left:4px solid #666;padding:2px 0 2px 9px;margin:9px 0}
@@ -134,7 +137,7 @@ def render_blocks(blocks: tuple[Block, ...]) -> str:
                         said = f"{bold}{n}. {said[len(bold):]}"
                     text = f"<div>{rich(said)}</div>" if thumbs or cls != "st" else rich(said)
                     items.append(f'<li class="{cls}">{text}{thumbs}</li>')
-                out.append('<ol class="flow">' + "".join(items) + "</ol>")
+                out.append(f'<ol class="flow{" row" if b.row else ""}">' + "".join(items) + "</ol>")
     close_pair()
     return "\n".join(out)
 
@@ -155,7 +158,6 @@ def render_section(s: Section, number: int | None) -> str:
     return f"<section><h2>{number}. {esc(s.title)}</h2>{mark}{line}\n{body}</section>"
 
 
-WORD = re.compile(r"\w[\w.,'-]*")
 INLINE = ("a", "b", "i", "span", "sub", "sup")          # tags that do not end a word
 
 
