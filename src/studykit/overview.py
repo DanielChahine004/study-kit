@@ -1147,7 +1147,7 @@ class Reader:
         else:
             low, high = min(flat), max(flat)
         place = lambda v: (v - low) / (high - low) if high > low else (0.5 if scale == "diverging" else 0.0)
-        cells = tuple(tuple(Cell(place(v), shown(v, spec) if printed else "") for v in r) for r in matrix)
+        cells = tuple(tuple(Cell(place(v), re.sub(r"^-(?=0(?:\.0*)?%?$)", "", shown(v, spec)) if printed else "") for v in r) for r in matrix)
         alt = self.required(data["alt"], "alt")
         self.cited.add((f"grid {rel}", digest(json.dumps(matrix))))
         self.files.append(RelPath(rel))

@@ -1890,3 +1890,8 @@ def test_log_axis_refusals(tmp_path, old, new, said):
 def test_log_axis_zero_is_fine_on_a_linear_one(tmp_path):
     element = sub('axis = "log"\n', "", sub('value = "a"', 'value = "z"', LOG))
     assert built(compared(tmp_path, element, DECADES))
+
+
+def test_grid_prints_no_negative_zero(tmp_path):
+    page = built(mapped(tmp_path, grid('scale = "diverging"\ncells = true\nformat = ".1f"\n'), "[[-0.001, 2]]"))
+    assert ">0.0</text>" in page and "-0.0<" not in page
