@@ -975,6 +975,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
     model = Model(heads["title"], heads["lead"], tuple(sections), values, coverage, typed,
                   references(root, values, facts))
     if not problems:
+        from studykit.overview_page import render_html, render_sources      # it imports this module's records
         page = html.unescape(PAYLOAD.sub('src=""', render_html(model)))
         for name, text in ((PAGE, page), (SOURCES, MADE_LINK.sub("]", render_sources(model)))):
             problems += forbidden(name, text, patterns)
@@ -983,172 +984,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
     return model
 
 
-# --- rendering ---------------------------------------------------------------------------------
-
-# The approved page shell.
-CSS = """
-:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f4f4f2;color:#1b1b1b;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
-main{max-width:1100px;margin:0 auto;padding:8px}header{padding:2px 2px 8px}h1{font-size:20px;line-height:1.2;margin:0 0 4px}
-section,main>.wide>details{background:#fff;border-radius:10px;padding:10px;margin:0 0 7px;min-width:0}
-h2{font-size:16.5px;line-height:1.25;margin:0;text-wrap:balance}h3{font-size:14px;margin:9px 0 0;border-top:2px solid #1b1b1b;padding-top:5px}
-h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:11.5px;color:#666;margin:0 0 5px}.s{font-size:12.5px;color:#444;line-height:1.35}
-.r{display:grid;grid-template-columns:96px 1fr 62px;gap:6px;align-items:center;font-size:12.5px;margin:2px 0}
-.g{display:grid;grid-template-columns:76px 1fr 1fr;column-gap:14px;align-items:center;font-size:12px;line-height:17px}
-.g.hd{margin-top:8px;font-weight:700;line-height:1.25}.c{display:grid;grid-template-columns:1fr 44px;gap:4px;align-items:center}
-.t{display:block;height:10px}.t i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0}.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.sub{font-size:12px;color:#444;margin:4px 0 1px}
-img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
-.pair img{width:100%;max-width:146px}
-summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
-.wide>details>summary{font-size:14px;font-weight:600;padding:0}.wide>details[open]>summary{margin-bottom:6px}
-table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}th,td{text-align:right;padding:3px 4px;border-bottom:1px solid #e3e3e3}th:first-child,td:first-child{text-align:left}
-.flow{list-style:none;padding:0;margin:6px 0}.flow li{border-radius:8px;padding:6px 9px;position:relative;margin-bottom:14px}
-.flow li:not(:last-child):after{content:"\\2193";position:absolute;left:50%;bottom:-16px;font-size:13px;line-height:16px;color:#555}
-.in{background:#eef3f7}.st{background:#f6f1e8}.out{background:#eaf4ec;margin-bottom:0!important}
-.in{display:flex;gap:8px;align-items:center}.th{display:flex;gap:4px;text-align:center;font-size:12px;flex:none}.th img{width:70px}
-.out{display:flex;gap:10px;align-items:center}.out img{width:70px;margin:0;flex:none}
-.gap{background:#fff4d6;border-radius:10px;padding:8px 10px;margin:0 0 8px}.gap p{margin:0}
-ul.n{padding-left:18px;margin:6px 0}ul.n li{margin:4px 0}
-.rail{border-left:4px solid #666;padding:2px 0 2px 9px;margin:9px 0}
-.check{display:inline-block;background:#fff4d6;border:1px solid #c99700;border-radius:6px;font-size:11px;font-weight:400;color:#5c4300;padding:0 6px;margin:2px 0}
-@media(min-width:900px){.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}main{padding:16px}}
-"""
-
-
-def esc(text: str, markup: bool = False) -> str:
-    """Escaped text, with **bold** and *italic* if `markup`; a cited value gets its citation as a title."""
-    spans: list[str] = []
-
-    def keep(m: re.Match) -> str:
-        spans.append(f'<span title="{html.escape(m.group(2))}">{html.escape(m.group(1))}</span>')
-        return f"\x02{len(spans) - 1}\x03"
-
-    out = html.escape(CITED.sub(keep, text))
-    if markup:
-        out = re.sub(r"\*\*(\S(?:.*?\S)?)\*\*", r"<b>\1</b>", out, flags=re.S)
-        out = re.sub(r"(?<!\*)\*(\S(?:[^*]*?\S)?)\*(?!\*)", r"<i>\1</i>", out)
-    return re.sub("\x02(\\d+)\x03", lambda m: spans[int(m.group(1))], out)
-
-
-def rich(text: str) -> str:
-    return esc(text, markup=True)
-
-
-def img(i: Image, extra: str = "") -> str:
-    return f'<img src="{i.uri}" alt="{html.escape(i.alt)}"{extra}>'
-
-
-def paragraph(text: str, style: Style) -> str:
-    """One paragraph; lines that all start "- " are a list."""
-    lines = [l.strip() for l in text.split("\n")]
-    if all(l.startswith("- ") for l in lines):
-        return '<ul class="n">' + "".join(f"<li>{rich(l[2:])}</li>" for l in lines) + "</ul>"
-    if style == "heading":
-        return f"<h3>{rich(text)}</h3>"
-    if style == "rail":
-        return '<div class="rail">' + "<br>".join(rich(l) for l in lines) + "</div>"
-    if style == "sub":
-        return f'<div class="sub">{rich(text)}</div>'
-    return f'<p class="s">{rich(text)}</p>' if style == "small" else f"<p>{rich(text)}</p>"
-
-
-def render_bars(b: Bars) -> str:
-    track = lambda bar, colour: f'<span class="t"><i style="width:{bar.percent:.1f}%;background:{colour}"></i></span>'
-    value = lambda bar: f'<span class="v">{esc(bar.shown)}</span>'
-    if not b.grouped:
-        rows = "".join(f'<div class="r"><span class="l">{rich(r.label)}</span> {track(r.bars[0], r.colour)} '
-                       f"{value(r.bars[0])}</div>" for r in b.rows)
-        title = f"<h4>{rich(b.titles[0])}</h4>" if b.titles[0] else ""
-        return f'<div class="m">{title}{rows}</div>'
-    columns = "" if len(b.titles) == 2 else f' style="grid-template-columns:76px repeat({len(b.titles)},1fr)"'
-    out = ""
-    if b.head:
-        out += f'<div class="g hd"{columns}><span></span>' + "".join(f"<span>{rich(t)}</span>" for t in b.titles) + "</div>"
-    if b.rows:
-        out += f'<div class="g"{columns}>' + "".join(
-            f"<span>{rich(r.label)}</span> " + " ".join(
-                f'<span class="c">{track(bar, r.colour)} {value(bar)}</span>' for bar in r.bars)
-            for r in b.rows) + "</div>"
-    return out
-
-
-def render_blocks(blocks: tuple[Block, ...]) -> str:
-    out, pair = [], []
-
-    def close_pair() -> None:
-        if pair:
-            out.append('<div class="pair">' + "".join(pair) + "</div>")
-            pair.clear()
-
-    for b in blocks:
-        if isinstance(b, Picture) and b.half:
-            pair.append(f"<div><b>{rich(b.caption)}</b>{img(b.image)}</div>")
-            continue
-        close_pair()
-        match b:
-            case Text():
-                out += [paragraph(p, b.style) for p in b.paragraphs]
-            case Bars():
-                out.append(render_bars(b))
-            case Table():
-                out.append("<table><tr>" + " ".join(f"<th>{rich(h)}</th>" for h in b.head) + "</tr>" + "".join(
-                    "<tr>" + " ".join(f"<td>{rich(c)}</td>" for c in r) + "</tr>" for r in b.rows) + "</table>")
-            case Picture():
-                size = f' style="width:100%;max-width:{b.width}px"' if b.width else ""
-                out.append(f'{img(b.image, size)}<p class="s">{rich(b.caption)}</p>')
-            case Fold():
-                out.append(f"<details><summary>{rich(b.summary)}</summary>{render_blocks(b.body)}</details>")
-            case Flow():
-                items = []
-                for n, step in enumerate(b.steps):
-                    cls = "in" if n == 0 else "out" if n == len(b.steps) - 1 else "st"
-                    thumbs = "".join(f"<div>{img(i)}{rich(i.label)}</div>" for i in step.images)
-                    thumbs = f'<div class="th">{thumbs}</div>' if thumbs else ""
-                    said = step.text
-                    if cls == "st":                  # numbered here: a typed number is refused
-                        bold = "**" if said.startswith("**") else ""
-                        said = f"{bold}{n}. {said[len(bold):]}"
-                    text = f"<div>{rich(said)}</div>" if thumbs or cls != "st" else rich(said)
-                    items.append(f'<li class="{cls}">{text}{thumbs}</li>')
-                out.append('<ol class="flow">' + "".join(items) + "</ol>")
-    close_pair()
-    return "\n".join(out)
-
-
-def render_section(s: Section, number: int | None) -> str:
-    """One section as a card, a fold or the callout, with its date line and marker."""
-    mark = f'<span class="check">check the wording: {html.escape(", ".join(s.marks))}</span>' if s.marks else ""
-    dated = f"results saved {s.date}" if s.date else ""
-    line = "; ".join(x for x in (rich(s.note), html.escape(dated)) if x)
-    line = f'<p class="d">{line[0].upper() + line[1:]}</p>' if line else ""
-    body = render_blocks(s.body)
-    if s.place == "gap":
-        return f'<div class="gap">{mark}{line}{body}</div>'
-    if s.place == "fold":
-        return f"<details><summary>{esc(s.title)} {mark}</summary>{line}{body}</details>"
-    return f"<section><h2>{number}. {esc(s.title)}</h2>{mark}{line}\n{body}</section>"
-
-
-def render_html(model: Model) -> str:
-    """The approved page: headline, open sections in one or two columns, then the callout and folds."""
-    columns = {p: [s for s in model.sections if s.place == p] for p in ("left", "right", "gap", "fold")}
-    number = 0
-    cards = {}
-    for place in ("left", "right"):
-        cards[place] = []
-        for s in columns[place]:
-            number += 1
-            cards[place].append(render_section(s, number))
-    left, right = ("\n".join(cards[p]) for p in ("left", "right"))
-    top = f'<div class="grid"><div>\n{left}\n</div><div>\n{right}\n</div></div>' if right else left
-    wide = "\n".join(render_section(s, None) for p in ("gap", "fold") for s in columns[p])
-    title = html.escape(model.title)
-    lead = f"<div>{rich(model.lead)}</div>" if model.lead else ""
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
-            f'content="width=device-width,initial-scale=1">\n<title>{title}</title><style>{CSS}</style></head><body><main>\n'
-            f"<header><h1>{title}</h1>{lead}</header>\n{top}\n"
-            + (f'<div class="wide">\n{wide}\n</div>' if wide else "") + "</main></body></html>\n")
-
+# --- references (rendering is in overview_page.py) --------------------------------------------
 
 def references(root: Path, values: dict[EntryName, Value], facts: dict) -> dict[str, str]:
     """Markdown for each value's code and result files: linked as studykit.sources links them in a paper
@@ -1159,37 +995,6 @@ def references(root: Path, values: dict[EntryName, Value], facts: dict) -> dict[
         sources = sys.modules["studykit.sources"]
         return {r: sources.link(r, commits) for r in refs}
     return {r: f"`{r}`" + (f" @ `{commits[r]}`" if commits[r] else " (uncommitted)") for r in refs}
-
-
-def one_line(text: str) -> str:
-    return " ".join(text.split())
-
-
-def typed_lines(typed: tuple[Value, ...]) -> list[str]:
-    """What `check` and `build` print about the values typed by hand."""
-    return [f"typed by hand: {len(typed)}"] + [f"  {v.name} = {one_line(v.text)} ({one_line(v.origin)})" for v in typed]
-
-
-def render_sources(model: Model) -> str:
-    """Where each value comes from, kept out of the page."""
-    cell = lambda text: one_line(text).replace("|", "\\|")
-    out = [f"# Sources of the overview: {model.title}", "", f"## Typed by hand: {len(model.typed)}", "",
-           "| name | value | cite |", "|---|---|---|"]
-    out += [f"| {v.name} | {cell(v.text)} | {cell(v.origin)} |" for v in model.typed] + [""]
-    for s in model.sections:
-        out += [f"## {s.id}: {bare(s.title)}", ""]
-        for name in s.cited:
-            v = model.values[name]
-            parts = [f"`{name}` = {v.text}", v.origin]
-            if v.code:
-                parts.append("computed by " + model.refs[v.code])
-            if v.files:
-                parts.append("from " + ", ".join(model.refs[f] for f in v.files))
-            out.append("- " + "; ".join(parts))
-        out += [f"- {p}" for p in s.pictures]
-        out.append("")
-    out += ["## Measures of the Objective", ""] + [f"- {line}" for line in model.coverage]
-    return "\n".join(out) + "\n"
 
 
 # --- confirm -----------------------------------------------------------------------------------
@@ -1290,6 +1095,7 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     if (a.command == "confirm") != (a.section is not None):
         ap.error("confirm takes one SECTION; check and build take none")
+    from studykit.overview_page import render_html, render_sources, typed_lines
     root = config.root().resolve()
     try:
         model = resolve(root, a.claude, tuple(a.forbid))
