@@ -1,5 +1,6 @@
 """studykit.overview: each refusal, both markers and confirm, on small projects in a temporary git repository.
 Every expected value is written by hand; hashes are recomputed here from their documented definition."""
+import base64
 import hashlib
 import json
 import os
@@ -395,3 +396,355 @@ def test_confirm_refuses_an_unknown_section_and_a_broken_project(tmp_path):
     (repo / "results/a.csv").unlink()
     r = run(repo, "confirm", "edge")
     assert r.returncode == 1 and (repo / "plan/overview.toml").read_text() == TOML
+
+
+# === the approved layout: elements ==============================================================
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"first picture"
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'
+BAR_CSV = "arm,edge\npet,0.25\nplan,1.0\nbig,2.0\n"
+LOOK = """[overview]
+title = "Look"
+lead = "A **lead** line."
+not_shown = ["ion-count", "dose error", "edge error"]
+colours = { pet = "#d55e00", plan = "#0072b2" }
+
+[values]
+pet = { file = "results/bar.csv", where = { arm = "pet" }, column = "edge", format = ".2f" }
+plan = { file = "results/bar.csv", where = { arm = "plan" }, column = "edge", format = ".2f" }
+big = { file = "results/bar.csv", where = { arm = "big" }, column = "edge", format = ".2f" }
+
+[[section]]
+id = "aim"
+kind = "aim"
+title = "The aim"
+"""
+BARS = """
+[[section.body]]
+type = "bars"
+title = "Edge error"
+unit = " mm"
+format = ".1f"
+items = [ { label = "Our model", value = "pet", colour = "pet" }, { label = "Plan", value = "plan", colour = "plan" } ]
+"""
+GROUPED = """
+[[section.body]]
+type = "bars"
+head = true
+measures = [ { title = "Edge", unit = " mm", format = ".2f", top = ["plan", "big"] }, { title = "Dose", unit = " %", format = ".1f" } ]
+items = [ { label = "Our model", values = ["pet", "plan"], colour = "pet" } ]
+"""
+TABLE = """
+[[section.body]]
+type = "table"
+head = ["Case", "Edge"]
+rows = [ ["Our model", "{pet} mm"] ]
+"""
+PICTURE = """
+[[section.body]]
+type = "picture"
+file = "figures/a.png"
+caption = "A slice."
+alt = "a head slice"
+"""
+FOLD = """
+[[section.body]]
+type = "fold"
+summary = "More here"
+
+[[section.body.body]]
+type = "text"
+style = "small"
+text = "Inside is {big}."
+"""
+FLOW = """
+[[section.body]]
+type = "flow"
+steps = [ { text = "**In:** a scan.", images = [ { file = "figures/b.svg", alt = "scan", label = "CT" } ] }, { text = "Match." }, { text = "Out." } ]
+"""
+ALL = BARS + GROUPED + TABLE + PICTURE + FOLD + FLOW
+
+
+def look(tmp_path: Path, body: str = ALL, top: str = LOOK, files: dict[str, bytes] | None = None) -> Path:
+    """A committed project whose aim section has the given elements."""
+    repo = project(tmp_path, top + body, files={"results/bar.csv": BAR_CSV})
+    for rel, data in {"figures/a.png": PNG, "figures/b.svg": SVG, **(files or {})}.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(data)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "figures")
+    return repo
+
+
+def built(repo: Path, *args: str) -> str:
+    """The page `build` wrote."""
+    r = run(repo, "build", *args)
+    assert r.returncode == 0, r.stderr
+    return (repo / "plan/overview.html").read_text()
+
+
+def test_the_page_is_the_shell_with_no_script_or_web_load(tmp_path):
+    page = built(look(tmp_path))
+    assert page.startswith("<!doctype html>") and "color-scheme:light" in page
+    assert "<header><h1>Look</h1>" in page and "A <b>lead</b> line." in page
+    assert "<h2>1. The aim</h2>" in page
+    assert "<script" not in page and 'src="http' not in page and "href=" not in page and "@import" not in page
+
+
+def test_bars_are_in_true_proportion(tmp_path):
+    page = built(look(tmp_path, BARS))
+    assert "<h4>Edge error</h4>" in page
+    assert 'width:25.0%;background:#d55e00' in page and 'width:100.0%;background:#0072b2' in page
+    assert '<span class="v">0.2 mm</span>' in page and '<span class="v">1.0 mm</span>' in page
+
+
+def test_bars_take_their_top_from_a_value(tmp_path):
+    page = built(look(tmp_path, sub('unit = " mm"', 'unit = " mm"\ntop = "big"', BARS)))
+    assert "width:12.5%" in page and "width:50.0%" in page
+
+
+def test_grouped_bars_have_one_scale_per_measure(tmp_path):
+    page = built(look(tmp_path, GROUPED))
+    assert "<span>Edge</span>" in page and "<span>Dose</span>" in page
+    assert "width:12.5%" in page and "width:100.0%" in page          # 0.25 of 2.0; 1.0 of 1.0
+    assert '<span class="v">0.25 mm</span>' in page and '<span class="v">1.0 %</span>' in page
+
+
+def test_table_fold_and_flow_are_rendered(tmp_path):
+    page = built(look(tmp_path, TABLE + FOLD + FLOW))
+    assert "<th>Case</th>" in page and "<td>0.25 mm</td>" in page
+    assert "<details><summary>More here</summary>" in page and '<p class="s">Inside is 2.00.</p>' in page
+    assert '<ol class="flow">' in page and '<li class="in">' in page and '<li class="st">' in page and '<li class="out">' in page
+    assert '<li class="st">1. Match.</li>' in page                       # the tool numbers the middle steps
+    assert "<b>In:</b> a scan." in page and "data:image/svg+xml;base64," + base64.b64encode(SVG).decode() in page
+
+
+def test_a_picture_is_embedded_with_caption_and_alt(tmp_path):
+    repo = look(tmp_path, PICTURE)
+    page = built(repo)
+    assert 'src="data:image/png;base64,' + base64.b64encode(PNG).decode() + '"' in page
+    assert 'alt="a head slice"' in page and "A slice." in page
+    assert "figures/a.png" not in page and "figures/a.png" in (repo / "plan/overview.sources.md").read_text()
+
+
+def test_two_half_pictures_sit_side_by_side(tmp_path):
+    half = sub('type = "picture"', 'type = "picture"\nhalf = true', PICTURE)
+    page = built(look(tmp_path, half + half))
+    assert page.count('<div class="pair">') == 1 and page.count("<b>A slice.</b>") == 2
+
+
+@pytest.mark.parametrize("key", ["caption", "alt"])
+def test_a_picture_without_caption_or_alt_is_refused(tmp_path, key):
+    body = "\n".join(l for l in PICTURE.split("\n") if not l.startswith(key))
+    lines = refused(look(tmp_path, body))
+    assert any("section aim: " in l and repr(key) in l for l in lines), lines
+
+
+def test_an_untracked_picture_is_refused_unless_a_tracked_script_produced_it(tmp_path):
+    body = sub("figures/a.png", "figures/new.png", PICTURE)
+    repo = look(tmp_path, body, files={"make.py": b"# makes the figure\n"})
+    (repo / "figures/new.png").write_bytes(PNG)
+    (line,) = refused(repo)
+    assert "figures/new.png" in line and "not tracked by git" in line
+    toml = repo / "plan/overview.toml"
+    toml.write_text(toml.read_text() + 'produced_by = "make.py"\n')
+    assert "data:image/png" in built(repo)
+    toml.write_text(toml.read_text().replace("make.py", "gone.py"))
+    (line,) = refused(repo)
+    assert "gone.py" in line
+
+
+def test_a_file_that_is_not_the_picture_it_says_is_refused(tmp_path):
+    (line,) = refused(look(tmp_path, PICTURE, files={"figures/a.png": b"not a png"}))
+    assert "figures/a.png" in line and "not a PNG" in line
+
+
+def test_columns_folds_and_the_gap_note(tmp_path):
+    more = """
+[[section]]
+id = "right"
+title = "Second"
+place = "right"
+text = "Right."
+
+[[section]]
+id = "later"
+title = "Later"
+place = "fold"
+note = "Kept from {big}."
+text = "- one\\n- two"
+
+[[section]]
+id = "gap"
+title = "Unshown heading"
+place = "gap"
+text = "**Biggest gap.**"
+"""
+    page = built(look(tmp_path, BARS + more))
+    assert '<div class="grid">' in page and "<h2>2. Second</h2>" in page
+    assert "<details><summary>Later" in page and '<ul class="n"><li>one</li><li>two</li></ul>' in page
+    assert "Kept from 2.00." in page
+    assert '<div class="gap">' in page and "<b>Biggest gap.</b>" in page and "Unshown heading" not in page
+    assert page.index("Second") < page.index('class="gap"') < page.index("<summary>Later")
+
+
+# --- typed numbers in every text-bearing field ---------------------------------------------------
+
+@pytest.mark.parametrize("old,new,body", [
+    ('title = "Edge error"', 'title = "Edge error 7"', BARS),
+    ('label = "Our model"', 'label = "Our 7"', BARS),
+    ('unit = " mm"', 'unit = " x7"', BARS),
+    ('title = "Dose"', 'title = "Dose 7"', GROUPED),
+    ('unit = " %"', 'unit = " 7"', GROUPED),
+    ('label = "Our model"', 'label = "Our 7"', GROUPED),
+    ('"Case"', '"Case 7"', TABLE),
+    ('"{pet} mm"', '"7 mm"', TABLE),
+    ('"A slice."', '"Slice 7."', PICTURE),
+    ('"a head slice"', '"slice 7"', PICTURE),
+    ('"More here"', '"7 more"', FOLD),
+    ('"Inside is {big}."', '"Inside is 7."', FOLD),
+    ('"Match."', '"Match 7."', FLOW),
+    ('alt = "scan"', 'alt = "scan 7"', FLOW),
+    ('label = "CT"', 'label = "CT 7"', FLOW),
+])
+def test_a_typed_number_in_an_element_is_refused(tmp_path, old, new, body):
+    (line,) = refused(look(tmp_path, sub(old, new, body)))
+    assert line.startswith("section aim: ") and "typed number" in line
+
+
+@pytest.mark.parametrize("old,new,where", [
+    ('"A **lead** line."', '"Lead 7."', "[overview] lead"),
+    ('title = "The aim"\n', 'title = "The aim"\nnote = "As of 7 May."\n', "section aim"),
+])
+def test_a_typed_number_in_the_lead_or_note_is_refused(tmp_path, old, new, where):
+    (line,) = refused(look(tmp_path, BARS, sub(old, new, LOOK)))
+    assert line.startswith(where + ": ") and "typed number" in line
+
+
+def test_a_format_cannot_type_digits(tmp_path):
+    (line,) = refused(look(tmp_path, sub('format = ".1f"', 'format = "7>8.1f"', BARS)))
+    assert "format" in line
+
+
+@pytest.mark.parametrize("old,new,said", [
+    ('colour = "plan"', 'colour = "other"', "no colour 'other'"),
+    ('value = "plan"', 'value = "nope"', "no such entry"),
+    ('unit = " mm"', 'unit = " mm"\ntop = "pet"', "above the top"),
+])
+def test_bad_bars_are_refused(tmp_path, old, new, said):
+    lines = refused(look(tmp_path, sub(old, new, BARS)))
+    assert any(said in l for l in lines), lines
+
+
+@pytest.mark.parametrize("cell", ["-1", "word"])
+def test_a_bar_needs_a_number_from_zero_up(tmp_path, cell):
+    repo = look(tmp_path, BARS)
+    (repo / "results/bar.csv").write_text(BAR_CSV.replace("pet,0.25", f"pet,{cell}"))
+    toml = repo / "plan/overview.toml"
+    toml.write_text(toml.read_text().replace('column = "edge", format = ".2f"', 'column = "edge"'))
+    lines = refused(repo)
+    assert any("section aim: " in l and "pet" in l and "bar" in l for l in lines), lines
+
+
+# --- the hashes cover what elements show ---------------------------------------------------------
+
+@pytest.mark.parametrize("body,pairs", [
+    (BARS, [["plan", "1.0"], ["pet", "0.2"]]),
+    (TABLE, [["pet", "0.25"]]),
+    (FOLD, [["big", "2.00"]]),
+])
+def test_an_elements_values_enter_the_hash(tmp_path, body, pairs):
+    repo = look(tmp_path, body)
+    assert run(repo, "confirm", "aim").returncode == 0
+    assert f'values_hash = "{hashed(sorted(pairs))}"' in (repo / "plan/overview.toml").read_text()
+    assert "check the wording" not in run(repo, "check").stdout
+    (repo / "results/bar.csv").write_text("arm,edge\npet,0.45\nplan,1.0\nbig,3.0\n")
+    assert "its values changed" in run(repo, "check").stdout
+    assert '<span class="check">' in built(repo)
+
+
+def test_a_bar_top_and_a_picture_enter_the_hash(tmp_path):
+    repo = look(tmp_path, sub('unit = " mm"', 'unit = " mm"\ntop = "big"', BARS) + PICTURE)
+    assert run(repo, "confirm", "aim").returncode == 0
+    (repo / "results/bar.csv").write_text(BAR_CSV.replace("big,2.0", "big,3.0"))
+    assert "its values changed" in run(repo, "check").stdout
+    (repo / "results/bar.csv").write_text(BAR_CSV)
+    assert "check the wording" not in run(repo, "check").stdout
+    (repo / "figures/a.png").write_bytes(PNG + b"changed")
+    assert "its values changed" in run(repo, "check").stdout
+
+
+def test_confirm_with_elements_keeps_every_other_byte(tmp_path):
+    repo = look(tmp_path, FOLD)
+    before = (repo / "plan/overview.toml").read_text()
+    assert run(repo, "confirm", "aim").returncode == 0
+    added = f'id = "aim"\nvalues_hash = "{hashed([["big", "2.00"]])}"\n'
+    assert (repo / "plan/overview.toml").read_text() == sub('id = "aim"\n', added, before)
+
+
+# --- terms ---------------------------------------------------------------------------------------
+
+def test_a_listed_term_is_allowed_and_a_number_still_refused(tmp_path):
+    body = '\n[[section.body]]\ntype = "text"\ntext = "A 3D image."\n'
+    (line,) = refused(look(tmp_path, body))
+    assert "typed number '3D'" in line
+    top = sub('title = "Look"', 'title = "Look"\nterms = ["3D"]', LOOK)
+    repo = tmp_path / "p"
+    (repo / "plan/overview.toml").write_text(top + body)
+    assert "A 3D image." in built(repo)
+    for typed in ("3 mm", "13D", "3Dx", "3.3D"):
+        (repo / "plan/overview.toml").write_text(top + body.replace("3D image", f"3D image of {typed}"))
+        (line,) = refused(repo)
+        assert "typed number" in line, typed
+
+
+@pytest.mark.parametrize("term", ["3", "2.1", "3 mm", "5%", "10 MeV", "10MeV", "3mm", "mm 3", "about 2D 5", "word"])
+def test_a_term_that_is_a_quantity_is_refused(tmp_path, term):
+    top = sub('title = "Look"', f'title = "Look"\nterms = ["{term}"]', LOOK)
+    (line,) = refused(look(tmp_path, BARS, top))
+    assert "[overview] terms" in line
+
+
+def test_names_with_digits_are_accepted_as_terms(tmp_path):
+    top = sub('title = "Look"', 'title = "Look"\nterms = ["3D", "C-12", "H2O"]', LOOK)
+    body = '\n[[section.body]]\ntype = "text"\ntext = "A 3D map of C-12 in H2O."\n'
+    assert "A 3D map of C-12 in H2O." in built(look(tmp_path, body, top))
+
+
+# --- the Objective's measures, beside the blocks that claim them ---------------------------------
+
+def test_check_and_build_list_each_measure_with_its_blocks(tmp_path):
+    repo = project(tmp_path)
+    want = ["measure: lower edge error (mm): edge", "measure: lower dose error: dose",
+            "measure: lower ion-count error: not shown yet"]
+    for command in ("check", "build"):
+        r = run(repo, command)
+        assert r.returncode == 0, r.stderr
+        assert [l for l in r.stdout.splitlines() if l.startswith("measure: ")] == want
+    sources = (repo / "plan/overview.sources.md").read_text()
+    assert all("- " + w.removeprefix("measure: ") in sources for w in want)
+    assert "not shown yet" not in (repo / "plan/overview.html").read_text()
+
+
+def test_a_measure_no_block_claims_is_listed_as_no_block(tmp_path):
+    r = run(project(tmp_path, sub('not_shown = ["ion-count"]', "not_shown = []")), "check")
+    assert r.returncode == 1
+    assert "measure: lower ion-count error: NO BLOCK" in r.stdout.splitlines()
+
+
+# --- forbidden text and data URIs ----------------------------------------------------------------
+
+def test_data_uri_payloads_are_not_searched(tmp_path):
+    data = PNG[:8] + b"x" + base64.b64decode("/" + "home/aa")
+    assert "/" + "home/" in base64.b64encode(data).decode()
+    repo = look(tmp_path, PICTURE, files={"figures/a.png": data})
+    assert "/" + "home/" in built(repo, "--forbid", "iVBOR")
+    (line, *_) = refused(repo, "--forbid", "A slic[e]")
+    assert line.startswith("section aim: ") and "forbidden" in line
+
+
+def test_a_data_uri_typed_in_text_is_still_searched(tmp_path):
+    body = '\n[[section.body]]\ntype = "text"\ntext = "src=\\"data:image/png;base64,/' + 'home/"\n'
+    top = sub('title = "Look"', 'title = "Look"\nterms = ["base64"]', LOOK)
+    lines = refused(look(tmp_path, body, top))
+    assert any("forbidden" in l for l in lines), lines

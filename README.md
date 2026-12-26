@@ -45,10 +45,12 @@ repositories and the thesis hold the same rules and checks:
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
   invented reference cannot enter it and a DOI that names another paper fails on its key;
 - **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes
-  `plan/overview.html` from `plan/overview.toml`, where every number is a placeholder for a fact, a row of a
-  git-tracked result file or a cited value; it refuses typed numbers, unexplained Objective measures and
-  absolute paths, and marks wording whose numbers or Objective line changed until
-  `overview confirm SECTION`. The schema is in the module's docstring;
+  `plan/overview.html` from `plan/overview.toml`: one script-free file with open sections on top and folds
+  below, made of text, bar charts, tables, pictures, folds and step flows. Every number is a placeholder for a
+  fact, a row of a git-tracked result file or a cited value; it refuses typed numbers (names such as `3D` are
+  listed under `terms`), unexplained Objective measures and absolute paths, prints which block claims each
+  measure, and marks wording whose numbers or Objective line changed until `overview confirm SECTION`. The
+  schema is in the module's docstring;
 - **tests** (`studykit.testing`): the checks above, plus a clean build, venue
   limits, abbreviations spelled out at first use and units joined by a thin
   space.
