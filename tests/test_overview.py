@@ -1581,3 +1581,97 @@ def test_visual_a_short_gap_note_needs_none(tmp_path, count, code):
     r = run(project(tmp_path, toml), "check")
     assert r.returncode == code, r.stdout + r.stderr
     assert f"  dose: {count}\n" in r.stdout
+
+
+# --- build 7: pictures drawn at build time ---------------------------------------------------------
+
+FIG = '''import json, sys
+from pathlib import Path
+Path("ran.txt").write_text(sys.argv[1])
+n = json.load(open("results/d.json"))["n"]
+Path(sys.argv[1]).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{n}" height="4"/>')
+'''
+DRAWN = ('[[section.body]]\ntype = "picture"\ndraw = "scripts/fig.py"\ndata = ["results/d.json"]\nformat = "svg"\n'
+         'caption = "A map"\nalt = "a map"\n')
+
+
+def drawing(tmp_path: Path, script: str = FIG, element: str = DRAWN, **files: str) -> Path:
+    return project(tmp_path, body(element), {"scripts/fig.py": script, "results/d.json": '{"n": 7}', **files})
+
+
+def embedded(page: str) -> str:
+    """The first embedded SVG of a page, decoded."""
+    return base64.b64decode(page.split("data:image/svg+xml;base64,")[1].split('"')[0]).decode()
+
+
+def test_draw_build_runs_the_script_and_check_does_not(tmp_path):
+    repo = drawing(tmp_path)
+    assert run(repo, "check").returncode == 0
+    assert not (repo / "ran.txt").exists()
+    assert 'width="7"' in embedded(built(repo))
+    out = Path((repo / "ran.txt").read_text())
+    assert out.suffix == ".svg" and not out.parent.exists() and repo not in out.parents
+    said = (repo / "plan/overview.sources.md").read_text()
+    assert "drawn by `scripts/fig.py` from `results/d.json`" in said and "not checked" in said
+    (repo / "ran.txt").unlink()
+    assert run(repo, "check", "--draw").returncode == 0 and (repo / "ran.txt").exists()
+
+
+def test_draw_makes_a_png_by_default(tmp_path):
+    script = 'import sys\nopen(sys.argv[1], "wb").write(b"\\x89PNG\\r\\n\\x1a\\nabc")\n'
+    page = built(drawing(tmp_path, script, DRAWN.replace('format = "svg"\n', "")))
+    assert "data:image/png;base64," in page
+
+
+def test_draw_the_picture_enters_the_hash(tmp_path):
+    repo = drawing(tmp_path)
+    r = run(repo, "confirm", "dose")
+    assert r.returncode == 0, r.stderr
+    assert "section dose" not in run(repo, "check", "--draw").stdout.split("check the wording")[-1]
+    assert "section dose: has a drawn picture: check --draw compares it" in run(repo, "check").stdout
+    (repo / "results/d.json").write_text('{"n": 9}')
+    git(repo, "commit", "-qam", "new data", date="2026-05-06T12:00:00")
+    assert "section dose: its text or values changed" in run(repo, "check", "--draw").stdout
+
+
+@pytest.mark.parametrize("changed", ["scripts/fig.py", "results/d.json"])
+def test_draw_an_uncommitted_script_or_data_file_is_said(tmp_path, changed):
+    repo = drawing(tmp_path)
+    (repo / changed).write_text((repo / changed).read_text() + "\n")
+    assert "(uncommitted changes)" in built(repo)
+
+
+@pytest.mark.parametrize("script, said", [
+    ('import sys\nsys.exit("no such column")\n', "no such column"),
+    ('pass\n', "wrote no picture"),
+    ('import sys\nopen(sys.argv[1], "w").write("plain words")\n', "not a PNG or SVG"),
+    ('import sys\nopen(sys.argv[1], "w").write("<svg><text>/srv/data/x</text></svg>")\n', "forbidden")])
+def test_draw_a_failing_script_fails_the_build(tmp_path, script, said):
+    r = run(drawing(tmp_path, script), "build")
+    assert r.returncode == 1 and said in r.stderr and "Traceback (most recent call last)" not in r.stderr.split(said)[0], r.stderr
+
+
+def test_draw_a_script_that_hangs_is_stopped(tmp_path, monkeypatch):
+    from studykit import overview
+    repo = drawing(tmp_path, "import time\ntime.sleep(30)\n")
+    monkeypatch.setattr(overview, "DRAW_TIMEOUT", 1)
+    with pytest.raises(overview.OverviewError, match="more than 1 s"):
+        overview.resolve(repo, draw=True)
+
+
+@pytest.mark.parametrize("old, new, said", [
+    ('draw = "scripts/fig.py"', 'draw = "scripts/new.py"', "not tracked"),
+    ('draw = "scripts/fig.py"', 'draw = "../fig.py"', "inside the project"),
+    ('draw = "scripts/fig.py"', 'draw = "results/d.json"', "is not a .py"),
+    ('data = ["results/d.json"]', 'data = ["results/new.json"]', "not tracked"),
+    ('data = ["results/d.json"]', 'data = []', "'data'"),
+    ('data = ["results/d.json"]\n', '', "'data'"),
+    ('format = "svg"', 'format = "pdf"', "png or svg"),
+    ('draw = "scripts/fig.py"', 'file = "f.svg"\ndraw = "scripts/fig.py"', "either 'file' or 'draw'")])
+def test_draw_check_validates_without_running(tmp_path, old, new, said):
+    repo = drawing(tmp_path, element=sub(old, new, DRAWN), **{"f.svg": "<svg/>"})
+    for rel in ("scripts/new.py", "results/new.json"):
+        (repo / rel).write_text(FIG)
+    lines = refused(repo)
+    assert any(l.startswith("section dose: ") and said in l for l in lines), lines
+    assert not (repo / "ran.txt").exists()

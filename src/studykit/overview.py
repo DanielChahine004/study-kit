@@ -1,6 +1,6 @@
 r"""A project's one-page overview, built so that no number is typed and changed numbers flag their wording.
 
-    python -m studykit overview check|build [--claude FILE] [--forbid REGEX ...]
+    python -m studykit overview check|build [--claude FILE] [--forbid REGEX ...] [--draw]
     python -m studykit overview confirm SECTION [the same options]
 
 `check` lists every refusal (exit 1) or every block whose wording to check (exit 0). Both `check` and
@@ -95,6 +95,14 @@ words outside folds plus each fold's summary, a word being `\w[\w.,'-]*`; not st
 text, nor what the tool adds by itself (the "results saved DATE" line with any "(uncommitted changes)", and the
 "check the wording" badges). `check` and `build` print the total and each section's count.
 
+A picture may instead say `draw = "scripts/fig.py"` and `data = ["results/a.json"]`, with `format = "png"` (the
+default) or "svg": `build` and `confirm` run that tracked script, with the running Python and without a shell, as
+`python SCRIPT OUT` in the project folder, OUT being a file in a temporary folder that is removed afterwards. A
+non-zero exit, no output or more than 120 s fails the build. `check` only validates the paths unless given
+--draw, and says which sections it therefore cannot compare. The script must draw the same bytes from the same
+data (in matplotlib, SVG needs metadata={"Date": None} and a fixed svg.hashsalt). Script and data files count in
+the section's date and "(uncommitted changes)". Numbers drawn inside any picture are NOT checked.
+
 Every section that shows must hold a visual outside folds: a picture, bars with a row, or a flow that has a picture
 or is in a row. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
 
@@ -126,6 +134,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -150,6 +159,7 @@ WORD_CAP = Words(550)                # visible words of a page; kit.toml may onl
 WORD = re.compile(r"\w[\w.,'-]*")      # what counts as a word
 ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
 GAP_WORDS = 40                       # a gap note shorter than this needs no visual
+DRAW_TIMEOUT = 120                   # seconds a drawing script may take
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
@@ -686,6 +696,24 @@ def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict, objec
     return Value(name, text, cite, (), number=numeric(text), form="cite")
 
 
+def run_drawing(root: Path, rel: str, form: str) -> bytes:
+    """What `python SCRIPT OUT`, run in the project, writes to OUT, a file in a folder made and removed here."""
+    with tempfile.TemporaryDirectory(prefix="overview-") as folder:
+        out = Path(folder) / f"picture.{form}"
+        try:
+            done = subprocess.run([sys.executable, str(root / rel), str(out)], cwd=root, capture_output=True,
+                                  text=True, errors="replace", timeout=DRAW_TIMEOUT,
+                                  env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        except subprocess.TimeoutExpired as e:
+            raise OverviewError(f"drawing script {rel} took more than {DRAW_TIMEOUT} s") from e
+        if done.returncode:
+            tail = " | ".join(done.stderr.strip().splitlines()[-5:])
+            raise OverviewError(f"drawing script {rel} failed with exit {done.returncode}: {tail}")
+        if not out.is_file() or not out.stat().st_size:
+            raise OverviewError(f"drawing script {rel} wrote no picture to the path it was given")
+        return out.read_bytes()
+
+
 # --- sections ----------------------------------------------------------------------------------
 
 def is_name(term: str) -> bool:
@@ -706,8 +734,11 @@ class Reader:
 
     def __init__(self, root: Path, at: str, values: dict[EntryName, Value], declared: dict,
                  failed: dict[EntryName, str], terms: tuple[str, ...], colours: dict[str, Colour],
-                 patterns: list[re.Pattern]):
+                 patterns: list[re.Pattern], draw: bool):
         self.root, self.at, self.values, self.declared = root, at, values, declared
+        self.draw = draw                                  # whether drawing scripts are run
+        self.files: list[RelPath] = []                    # files read besides the entries': dated with them
+        self.undrawn = False                              # a drawn picture was left out, so no hash to compare
         self.failed, self.terms, self.colours, self.patterns = failed, terms, colours, patterns
         self.problems: list[str] = []
         self.texts: list[str] = []                        # every filled text, for the forbidden patterns
@@ -782,7 +813,20 @@ class Reader:
             if script.suffix not in SCRIPTS and not script.stat().st_mode & 0o111:
                 raise OverviewError(f"produced_by {maker} is not a script ({', '.join(SCRIPTS)} or executable)")
         raw = path.read_bytes()
-        suffix = path.suffix.lower()
+        uri = self.embed(raw, path.suffix.lower(), rel)
+        alt = self.alt(data, rel)
+        self.cited.add((f"file {rel}", hashlib.sha256(raw).hexdigest()[:16]))
+        self.pictures.append(f"picture `{rel}`" + (f", produced by `{maker}`" if maker else ""))
+        return Image(uri, alt, label)
+
+    def alt(self, data: dict, what: str) -> str:
+        alt = bare(self.prose(data["alt"]))
+        if not alt.strip():
+            raise OverviewError(f"picture {what}: 'alt' must not be empty")
+        return alt
+
+    def embed(self, raw: bytes, suffix: str, what: str) -> DataUri:
+        """A PNG or SVG as a data URI; an SVG's text is searched for forbidden patterns."""
         if suffix == ".png" and raw.startswith(b"\x89PNG\r\n\x1a\n"):
             mime = "image/png"
         elif suffix == ".svg" and b"<svg" in raw:
@@ -790,17 +834,36 @@ class Reader:
             try:
                 inside = html.unescape(SVG_DATA.sub("", raw.decode("utf-8")))
             except UnicodeDecodeError as e:
-                raise OverviewError(f"picture {rel} is not UTF-8 text: {e}") from e
-            if bad := forbidden(f"inside picture {rel}", inside, self.patterns):
+                raise OverviewError(f"picture {what} is not UTF-8 text: {e}") from e
+            if bad := forbidden(f"inside picture {what}", inside, self.patterns):
                 raise OverviewError(*bad)
         else:
-            raise OverviewError(f"picture {rel} is not a PNG or SVG file")
-        alt = bare(self.prose(data["alt"]))
-        if not alt.strip():
-            raise OverviewError(f"picture {rel}: 'alt' must not be empty")
-        self.cited.add((f"file {rel}", hashlib.sha256(raw).hexdigest()[:16]))
-        self.pictures.append(f"picture `{rel}`" + (f", produced by `{maker}`" if maker else ""))
-        return Image(DataUri(f"data:{mime};base64,{base64.b64encode(raw).decode()}"), alt, label)
+            raise OverviewError(f"picture {what} is not a PNG or SVG file")
+        return DataUri(f"data:{mime};base64,{base64.b64encode(raw).decode()}")
+
+    def drawn(self, data: dict) -> Image:
+        """The picture a tracked script of the project draws from tracked data files; run only when drawing."""
+        rel, form, sources = data["draw"], data.get("format", "png"), data["data"]
+        if form not in ("png", "svg"):
+            raise OverviewError(f"format {form!r} is not png or svg")
+        script = project_file(self.root, rel, "drawing script")
+        if script.suffix != ".py":
+            raise OverviewError(f"drawing script {rel} is not a .py file")
+        if not sources or not all(isinstance(n, str) for n in sources):
+            raise OverviewError("'data' must list the result files the script reads")
+        for name in sources:
+            project_file(self.root, name, "data file")
+        alt = self.alt(data, rel)
+        self.files += [RelPath(rel), *map(RelPath, sources)]
+        self.pictures.append(f"picture drawn by `{rel}` from " + ", ".join(f"`{n}`" for n in sources)
+                             + " (numbers inside it are not checked)")
+        if not self.draw:
+            self.undrawn = True
+            return Image(DataUri(""), alt, "")
+        raw = run_drawing(self.root, rel, form)
+        uri = self.embed(raw, f".{form}", f"drawn by {rel}")
+        self.cited.add((f"drawn by {rel}", hashlib.sha256(raw).hexdigest()[:16]))
+        return Image(uri, alt, "")
 
     # --- bars
 
@@ -904,12 +967,19 @@ class Reader:
             return Table(tuple(self.prose(h) for h in data["head"]),
                          tuple(tuple(self.prose(c) for c in r) for r in data["rows"]))
         if kind == "picture":
-            table(data, "picture", {"type": str, "file": str, "caption": str, "alt": str},
-                  {"half": bool, "width": int, "produced_by": str})
+            if "draw" in data:
+                if "file" in data:
+                    raise OverviewError("a picture takes either 'file' or 'draw'")
+                table(data, "picture", {"type": str, "draw": str, "data": list, "caption": str, "alt": str},
+                      {"half": bool, "width": int, "format": str})
+            else:
+                table(data, "picture", {"type": str, "file": str, "caption": str, "alt": str},
+                      {"half": bool, "width": int, "produced_by": str})
             caption = self.prose(data["caption"])
             if not caption.strip():
                 raise OverviewError("'caption' must not be empty")
-            return Picture(self.image(data, ""), caption, data.get("half", False), data.get("width"))
+            picture = self.drawn(data) if "draw" in data else self.image(data, "")
+            return Picture(picture, caption, data.get("half", False), data.get("width"))
         if kind == "fold":
             table(data, "fold", {"type": str, "summary": str, "body": list}, {})
             if not data["body"]:
@@ -1012,7 +1082,7 @@ def unillustrated(sections: tuple[Section, ...], words: tuple[tuple[str, int], .
             and not any(draws(b) for b in s.body)]
 
 
-def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ()) -> Model:
+def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (), draw: bool = False) -> Model:
     """The checked page of the project at `root`; OverviewError lists every problem."""
     root = root.resolve()
     plan = root / PLAN
@@ -1084,7 +1154,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
             problems.append(f"[overview] not_shown: {e}")
 
     def reader(at: str) -> Reader:
-        return Reader(root, at, values, declared, failed, tuple(terms), colours, patterns)
+        return Reader(root, at, values, declared, failed, tuple(terms), colours, patterns, draw)
 
     heads = {}
     for key in ("title", "lead"):
@@ -1146,14 +1216,17 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
         values_hash = digest(json.dumps([written, sorted(r.cited)], sort_keys=True, default=str))
         objective_hash = digest(measure) if measure else None
         marks = []
-        if s.get("values_hash") != values_hash:
+        if r.undrawn and "values_hash" in s:
+            marks.append("has a drawn picture: check --draw compares it")
+        elif s.get("values_hash") != values_hash:
             marks.append("its text or values changed" if "values_hash" in s else "not confirmed yet")
         if objective_hash and s.get("objective_hash") != objective_hash and "values_hash" in s:
             marks.append("its Objective line changed")
         cited = tuple(e for e in r.names if e in values)
         code = (RelPath(values[e].code.partition("#")[0]) for e in cited if values[e].code)
         try:
-            date = commit_date(root, list(dict.fromkeys([*(f for e in cited for f in values[e].files), *code])))
+            read = [*(f for e in cited for f in values[e].files), *code, *r.files]
+            date = commit_date(root, list(dict.fromkeys(read)))
         except OverviewError as e:
             date = ""
             problems += [f"{at}: {why}" for why in e.problems]
@@ -1300,13 +1373,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument("section", nargs="?")
     ap.add_argument("--claude", default="CLAUDE.md")
     ap.add_argument("--forbid", nargs="+", action="extend", default=[], metavar="REGEX")
+    ap.add_argument("--draw", action="store_true", help="check: run the drawing scripts too, as build and confirm do")
     a = ap.parse_args(argv)
     if (a.command == "confirm") != (a.section is not None):
         ap.error("confirm takes one SECTION; check and build take none")
     from studykit.overview_page import render_html, render_sources, typed_lines
     root = config.root().resolve()
     try:
-        model = resolve(root, a.claude, tuple(a.forbid))
+        model = resolve(root, a.claude, tuple(a.forbid), draw=a.draw or a.command != "check")
         if a.command == "confirm":
             confirm(root, model, a.section)
             print(f"confirmed section {a.section}")
