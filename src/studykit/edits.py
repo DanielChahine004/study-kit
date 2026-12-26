@@ -8,7 +8,7 @@ report/edits-<paper>.json for the paperstore viewer; `pull` writes the same file
     {"paper", "remote", "head": "<short commit read>",
      "own": [identities counted as the repository's own],
      "authors": [{"name", "own", "commits", "last"}],
-     "edits": [{"by", "date", "commit", "sentence", "intact", "file", "line", "tex"}]}
+     "edits": [{"by", "date", "commit", "sentence", "intact", "file", "line", "tex", "new_words"}]}
 
 An edit is one sentence that a commit by a non-own author added or changed. Words are the
 whitespace-separated tokens; the sentence holds a word the commit inserted or replaced, or
@@ -18,7 +18,8 @@ One entry per sentence: a later commit by a non-own author that changes the sent
 the entry; a change by an own author leaves it. `intact` is true when the sentence as the
 author left it still stands in the paper's current text, word for word (whitespace, LaTeX
 commands, citations and the filled-in values of \fact aside); then `file`, `line` and `tex`
-(the repository's marked-up sentence) say where, otherwise they are null.
+(the repository's marked-up sentence) say where, otherwise they are null. `new_words` are the sentence's
+words that no .tex file held before the edit (studykit.wording does not count them as the paper's own).
 
 Own authors: kit.toml `[overleaf] own = ["name or email", ...]`; unset, `git config user.name` and
 `user.email`. A commit whose message has the Repository-Commit trailer (what `push` writes) is
@@ -34,6 +35,7 @@ from pathlib import Path
 from studykit import config
 from studykit.overleaf import LEFT_OUT, NATBIB, PAPERS, ROOT, TRAILER, Markup, P, blob, files, git, markup_at, remote
 from studykit.sources import sentence_units
+from studykit.wording import words_of
 
 FILE = "report/edits-{paper}.json"
 CITES = re.compile(r"\\(?:cite[a-zA-Z]*|ref|eqref|label|autoref|cref)\*?(?:\[[^\]]*\])*\{[^}]*\}")
@@ -64,6 +66,7 @@ class Entry:
     def __init__(self, by, date, commit, sentence, order, path):
         self.by, self.date, self.commit, self.sentence = by, date, commit, sentence
         self.order, self.path, self.key, self.superseded = order, path, key(sentence), False
+        self.new_words = set()
 
 
 class FileState:
@@ -160,6 +163,12 @@ def find_edits(paper, rem, root, own):
     """(commits, entries): the history, and every entry not replaced by a later one."""
     commits = history(rem, root)
     states, entries = {}, []     # commit -> (blobs, files); {path: FileState}
+    words = {}                   # blob -> the words of its prose
+
+    def held(sha):
+        if sha not in words:
+            words[sha] = words_of(blob(sha, root).decode())
+        return words[sha]
     for c in commits:
         c["own"] = is_own(c, own)
         layout = tex_files(c["hash"], paper, root)
@@ -168,6 +177,7 @@ def find_edits(paper, rem, root, own):
         else:
             pblobs, pfiles = {}, {}
         others = [states[p][1] for p in c["parents"][1:]]
+        before = None            # the words of every parent's .tex files, read when an entry needs them
         files = {}
         for path, sha in layout.items():
             if pblobs.get(path) == sha:
@@ -186,6 +196,11 @@ def find_edits(paper, rem, root, own):
                 if n in changed and (found or not c["own"]):
                     e = found or Entry(c["name"], c["date"], c["hash"][:7], new.units[n][1], len(entries), path)
                     if not found:
+                        if before is None:
+                            before = set().union(*(held(s) for p in c["parents"] for s in states[p][0].values()))
+                        here = words_of(e.sentence)
+                        # a word an earlier edit of this sentence brought in is still not the paper's own
+                        e.new_words = (here - before) | (here & set().union(*(x.new_words for x in cands)))
                         entries.append(e)
                     for x in cands:
                         x.superseded = True
@@ -268,7 +283,7 @@ def build(paper, rem, root):
         out.append({"by": e.by, "date": e.date, "commit": e.commit, "sentence": e.sentence,
                     "intact": hit is not None,
                     "file": f"{P(paper)}/{hit[0]}" if hit else None, "line": hit[1] if hit else None,
-                    "tex": hit[2] if hit else None})
+                    "tex": hit[2] if hit else None, "new_words": sorted(e.new_words)})
     return {"paper": paper, "remote": rem,
             "head": git("rev-parse", "--short=7", f"{rem}/main", root=root).decode().strip(),
             "own": own,

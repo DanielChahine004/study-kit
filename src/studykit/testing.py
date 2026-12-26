@@ -17,6 +17,8 @@ editing the kit.
 - others' edits: in report/edits-<paper>.json, no intact sentence holds a joined word ("whiledepth") or a
             three-digit decade ("199s")
 - latex:    \\ref tied to its noun by ~, \\caption below a tabularx, \\label{sec:...} under every \\section
+- house style: no figure or table placed with h or H; a section of three or more subsections opens with a
+            paragraph (R2)
 - structure: floats before the references, every figure and table referred to, every appendix reached
 - rules:    the repository's copy of the core writing rules is the kit's, and so is the marked part of
             [rules] agent (CLAUDE.md) when kit.toml sets it
@@ -475,7 +477,7 @@ def test_others_edits_hold_no_joined_word_or_broken_decade(paper):
     if not f.exists():
         pytest.skip(f"{f.name} not written: this paper has no Overleaf edits log (python -m studykit edits {paper})")
     own = "\n".join(register.paper_files(paper, _CFG).values())
-    hits = wording.joined_words(json.loads(f.read_text())["edits"], own)
+    hits = wording.joined_words(json.loads(f.read_text())["edits"], own, _CFG["checks"]["joined_words_ok"])
     assert not hits, f"{paper}: joined words or broken decades in others' edits:\n" + _listed(hits)
 
 
@@ -507,6 +509,23 @@ def test_table_captions_sit_below_a_tabularx(paper):
 def test_every_section_has_a_label_on_the_next_line(paper):
     hits = register.section_without_label(register.body_files(paper, _CFG))
     assert not hits, f"{paper}: a \\section without \\label{{sec:...}} on the next line:\n" + _listed(hits)
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_no_float_is_placed_with_h(paper):
+    """House style: a figure or table floats ([tbp], or [p] for a full page); h or H strands it mid-paragraph."""
+    hits = register.float_here(register.paper_files(paper, _CFG))
+    assert not hits, (f"{paper}: floats placed with h or H; house style is [tbp], or [p] for a full page:\n"
+                      + _listed(hits))
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_a_divided_section_opens_with_a_paragraph(paper):
+    """Writing rule R2: a \\section of three or more \\subsections opens with a short paragraph saying what it
+    does and in what order."""
+    hits = register.sections_without_opening(paper, _CFG)
+    assert not hits, (f"{paper}: a section of three or more subsections with no paragraph before the first (R2); "
+                      "open it with one short paragraph saying what it does and in what order:\n" + _listed(hits))
 
 
 # --- the rules -------------------------------------------------------------------------

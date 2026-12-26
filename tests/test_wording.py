@@ -30,7 +30,7 @@ def test_listed_phrase_is_exempt():
 
 
 def edit(tex, intact=True):
-    return {"intact": intact, "file": "p/main.tex", "line": 7, "tex": tex}
+    return {"intact": intact, "file": "p/main.tex", "line": 7, "tex": tex, "new_words": []}
 
 
 def joined(*tex):

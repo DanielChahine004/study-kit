@@ -21,12 +21,14 @@ its own examples. The annex may also
   and this file differ, the annex wins;
 - add a rule of its own, numbered L1, L2, ... so it never collides with a
   core id.
-A reviewer reads its group and the annex entries for that group's ids.
+A reviewer reads its group, the annex entries for that group's ids and, for
+prose, the "Reviewer questions" below.
 
 The S rules are drawn from a supervisor's edits to a first manuscript
 (abstract and introduction). Where they pull against brevity, define, name
 and give the reason, then stop; the explicitness is wanted, a restatement is
-not.
+not. In a paper, one meaning outranks fewest words: keep the link words, the
+full noun and the reason.
 
 ## Purpose plan
 
@@ -313,8 +315,10 @@ Test: no "I", "the present work" or "the authors" as an agent; "we" and
 paper" may still be the subject of the sentence that states what the
 paper does. (Changed in 1.21.0: "we" allowed, the user's pick, 17 Dec 2026.)
 
-R2. No lead-in, roadmap or summary sentence.
-Test: a sentence whose only content is what follows is removed.
+R2. A section with three or more subsections opens with one short paragraph
+saying what it does and in what order. Elsewhere, no roadmap sentences.
+Test: outside that paragraph, a lead-in, roadmap or summary sentence, one
+whose only content is what follows or what went before, is removed.
 Violation: "The claims are bounded by five limitations. Each is taken in
 turn."
 
@@ -336,7 +340,8 @@ R6. No informal or contest lexis.
 Test: none of in hand, payoff, builder, fragile, destroys, go dark,
 buys, handful, audited, verdict, wins, loses, beats, gains nothing,
 gains most, pays off, kills, blows up, cheap, expensive (of computation
-without a number), the clearest case, the obvious example.
+without a number), the clearest case, the obvious example, sit in, sits
+in, carries, swept, for good, run across, runs across, runs through.
 Prefer tested, gain, sensitive, invalidates, validated, rises, falls,
 reverses.
 
@@ -713,6 +718,19 @@ For each violation, one line:
 
 Then a count per rule. The reviewer does not edit the manuscript.
 
+## Reviewer questions
+
+Every prose reviewer asks these beside its group's rules.
+
+- Q1. Rewrite each sentence as you would say it to a physicist outside this
+project. If yours needs a word the text lacks, report the sentence.
+
+- Q2. For each named quantity, say from its words alone what it is, of what,
+averaged over what. Does that match its formula?
+
+- Q3. If this sentence were deleted, what would a reader get wrong? If
+nothing, or if it makes the reader suspect something false, cut it.
+
 ## Which rules are checked where
 
 The kit's tests (`studykit.testing`, collected by each repository's
@@ -740,14 +758,19 @@ The kit's tests (`studykit.testing`, collected by each repository's
 - others' Overleaf edits: no intact sentence of `report/edits-<paper>.json` holds two words joined
   ("whiledepth") or a three-digit decade ("199s");
 - one line per paragraph: `reflow` would change no section file;
+- R2, the opening half: a section of three or more subsections has a paragraph
+  before the first;
 - LaTeX house style: a `\ref` tied to its noun by `~`, a `\caption` below a
-  tabularx, a `\label{sec:...}` on the line under each `\section`.
+  tabularx, a `\label{sec:...}` on the line under each `\section`, no figure
+  or table placed with h or H.
 
 `python -m studykit register [paper]` writes `report/register-<paper>.md`, a
 report for a reader to judge and never a failure: the lines a pattern finds
 for R1, R4, R5, R6, L2, L6, L9, L10, L12 and the words of T1-T10 (not T8's verbless sentences, nor
 T1's general "not X but Y"), with a count per rule; wording that tells the
-study's history; floats placed with h, input files without a `% !TeX root`
+study's history; sentences over 60 words; citations of only the authors' own
+papers (`[checks] own_authors` in `kit.toml`); Method points of the purpose plan
+that give a justification; input files without a `% !TeX root`
 line, and a brief still the template's once results exist. A line
 `Register off: R4, T8` in `writing-terms.md` takes those rules out of it.
 
