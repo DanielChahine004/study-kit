@@ -774,3 +774,63 @@ def test_the_typed_list_is_printed_when_the_build_is_refused(tmp_path):
     r = run(project(tmp_path, sub("Find the dose.", "Find the dose 9.")), "check")
     assert r.returncode == 1
     assert "typed by hand: 1" in r.stdout.splitlines() and "  old = 1.7 (Author et al. 2022)" in r.stdout.splitlines()
+
+
+# --- a paper repository: facts feed bars and tables ----------------------------------------------
+
+BAR_FACTS = r'''from studykit.sources import Facts
+
+F = Facts()
+
+
+@F
+def numbers():
+    open("results/a.csv").close()
+    return {"edge error": r"$0.25$", "plan error": r"$1.0$"}
+'''
+
+PAPER_LOOK = """[overview]
+title = "Edge study"
+not_shown = ["ion-count", "dose error"]
+colours = { pet = "#d55e00" }
+
+[values]
+edge = { fact = "edge error" }
+plan = { fact = "plan error" }
+
+[[section]]
+id = "aim"
+kind = "aim"
+title = "The aim"
+text = "Find the edge."
+
+[[section]]
+id = "edge"
+kind = "measure"
+measure = "edge error"
+title = "Far edge"
+
+[[section.body]]
+type = "bars"
+unit = " mm"
+format = ".2f"
+items = [ { label = "Model", value = "edge", colour = "pet" }, { label = "Plan", value = "plan", colour = "pet" } ]
+
+[[section.body]]
+type = "table"
+head = ["Case", "Edge"]
+rows = [ ["Model", "{edge} mm"], ["Plan", "{plan} mm"] ]
+"""
+
+
+def test_facts_feed_bars_and_a_table(tmp_path):
+    page = built(paper(tmp_path, PAPER_LOOK, BAR_FACTS))
+    assert "width:25.0%" in page and "width:100.0%" in page
+    assert '<span class="v">0.25 mm</span>' in page and '<span class="v">1.00 mm</span>' in page
+    assert "<td>0.25 mm</td>" in page and "<td>1.0 mm</td>" in page
+    assert "Results saved 2026-03-04" in page
+
+
+def test_a_renamed_fact_behind_bars_is_refused_by_name(tmp_path):
+    (line,) = refused(paper(tmp_path, PAPER_LOOK, BAR_FACTS.replace('"plan error"', '"plan-only error"')))
+    assert line.startswith("section edge: entry plan:") and "no fact named 'plan error'" in line
