@@ -116,7 +116,8 @@ non-zero exit, no output or more than 120 s fails the build. So does a script th
 Pictures that also give `name = "tiles"` (letters, digits, "-", "_", not first a "-" or "_") and share a `draw`
 script are drawn by one call, `python SCRIPT --pictures NAME=OUT [NAME=OUT ...]`: every OUT must be there
 afterwards, the 120 s are for the call, and an uncommitted change in any of their data files marks every section
-the call draws. `check` only validates the paths unless given
+the call draws. plan/overview.toml listed in `data` counts in neither the date nor that mark (its relevant parts
+are hashed). `check` only validates the paths unless given
 --draw, and says which sections it therefore cannot compare. The script must draw the same bytes from the same
 data (in matplotlib, SVG needs metadata={"Date": None} and a fixed svg.hashsalt). Script and data files count in
 the section's date and "(uncommitted changes)". Numbers drawn inside any picture are NOT checked.
@@ -1736,7 +1737,8 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
         code = (RelPath(values[e].code.partition("#")[0]) for e in cited if values[e].code)
         try:
             read = [*(f for e in cited for f in values[e].files), *code, *r.files]
-            date = commit_date(root, list(dict.fromkeys(read)), r.together)
+            own = lambda files: [f for f in dict.fromkeys(files) if Path(f).as_posix() != PLAN]      # hashed already
+            date = commit_date(root, own(read), own(r.together))
         except OverviewError as e:
             date = ""
             problems += [f"{at}: {why}" for why in e.problems]

@@ -2270,3 +2270,20 @@ def test_draw_one_calls_data_is_checked_together(folder):
 def test_draw_name_refusals(folder, first, second, said):
     r = run(two_named(folder, first, second), "build")
     assert r.returncode == 1 and said in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("spelt", ["plan/overview.toml", "./plan/overview.toml"])
+def test_draw_the_page_s_own_toml_as_data_marks_nothing_uncommitted(tmp_path, spelt):
+    repo = drawing(tmp_path, element=sub('["results/d.json"]', f'["results/d.json", "{spelt}"]', DRAWN))
+    plan = repo / "plan/overview.toml"
+    plan.write_text(sub("Edge study", "Edge study again", plan.read_text()))
+    assert "(uncommitted changes)" not in built(repo)
+    (repo / "results/d.json").write_text('{"n": 9}')
+    assert "(uncommitted changes)" in built(repo)
+
+
+def test_draw_a_script_that_writes_the_toml_still_fails(tmp_path):
+    script = f"import sys\nopen('plan/overview.toml', 'a').write('# x\\n')\n{OUT_SVG}"
+    element = sub('["results/d.json"]', '["results/d.json", "plan/overview.toml"]', DRAWN)
+    r = run(drawing(tmp_path, script, element), "build")
+    assert r.returncode == 1 and "changed" in r.stderr and "plan/overview.toml" in r.stderr, r.stderr
