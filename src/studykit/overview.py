@@ -53,6 +53,10 @@ plan/overview.toml:
     type = "compare"                   # series = [ours, theirs], items = [{ label, value, against, target?,
                                        #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher". Each
                                        #   row is one quantity, on its own scale; its values share one unit
+    type = "grid"                      # a map: file, scale = "sequential"|"diverging" (centred on zero), alt;
+                                       #   a JSON 2-D array (at key = "a.b"), or row, column, value columns of a
+                                       #   row file (rows = the JSON list's key); title, unit, xlabel, ylabel,
+                                       #   format, cells = true (prints up to 100 values); at most 4,096 cells
     type = "flow"                      # steps = [{ text, images = [{ file, alt, label, produced_by }] }]; the
                                        #   first is the input, the last the output, the tool numbers the others.
                                        #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
@@ -107,7 +111,7 @@ data (in matplotlib, SVG needs metadata={"Date": None} and a fixed svg.hashsalt)
 the section's date and "(uncommitted changes)". Numbers drawn inside any picture are NOT checked.
 
 Every section that shows must hold a visual outside folds: a picture, bars with a row, or a flow that has a picture
-or is in a row, or a compare. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
+or is in a row, a compare or a grid. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
 
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
@@ -158,6 +162,7 @@ Form = Literal["fact", "file", "cite", "date", "objective"]      # a range of da
 Place = Literal["left", "right", "fold", "gap"]
 Style = Literal["", "small", "sub", "heading", "rail"]
 Better = Literal["", "lower", "higher"]
+Scale = Literal["sequential", "diverging"]
 
 WORD_CAP = Words(550)                # visible words of a page; kit.toml may only lower it
 WORD = re.compile(r"\w[\w.,'-]*")      # what counts as a word
@@ -165,6 +170,7 @@ ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
 SERIES = (Colour("#0072b2"), Colour("#999999"))      # ours and theirs, where compare names no colours
 GAP_WORDS = 40                       # a gap note shorter than this needs no visual
 DRAW_TIMEOUT = 120                   # seconds a drawing script may take
+MAP_CELLS, PRINTED_CELLS = 4096, 100  # the most a grid holds, and the most it holds with printed values
 PLAN = "plan/overview.toml"
 PAGE = "plan/overview.html"
 SOURCES = "plan/overview.sources.md"
@@ -324,7 +330,27 @@ class Compare:
     rows: tuple[CompareRow, ...]
 
 
-Block = Text | Bars | Table | Picture | Fold | Flow | Compare
+@dataclass(frozen=True)
+class Cell:
+    at: float                        # its place on the colour scale, 0 to 1
+    text: str                        # "" unless the cells are printed
+
+
+@dataclass(frozen=True)
+class Grid:
+    """A map of rows by columns of values on one colour scale."""
+    title: str
+    unit: str
+    alt: str
+    xlabel: str
+    ylabel: str
+    scale: Scale
+    low: str                         # the values at the two ends of the colour scale
+    high: str
+    cells: tuple[tuple[Cell, ...], ...]
+
+
+Block = Text | Bars | Table | Picture | Fold | Flow | Compare | Grid
 
 
 @dataclass(frozen=True)
@@ -1023,6 +1049,93 @@ class Reader:
         return Compare(self.prose(data.get("title", "")), tuple(self.required(n, "series name") for n in data["series"]),
                        colours, better, tuple(rows))
 
+    # --- grid
+
+    def matrix(self, data: dict) -> list[list[float]]:
+        """The grid's numbers, row by row, from one tracked result file."""
+        rel = data["file"]
+        path = project_file(self.root, rel, "result file")
+        by_name = [k for k in ("row", "column", "value") if k in data]
+        if not by_name:
+            if path.suffix.lower() != ".json" or "rows" in data:
+                raise OverviewError("a row file needs 'row', 'column' and 'value'")
+            try:
+                found = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as e:
+                raise OverviewError(f"{path.name} is not JSON: {e}") from e
+            if "key" in data:
+                there, found = dotted(found, data["key"])
+                if not there:
+                    raise OverviewError(f"no key {data['key']!r} in {rel}")
+            if not isinstance(found, list) or not found or not all(isinstance(r, list) and r for r in found):
+                raise OverviewError(f"{rel}: not a 2-D array (a list of lists of numbers)")
+            if len({len(r) for r in found}) != 1:
+                raise OverviewError(f"{rel}: ragged rows, of {sorted({len(r) for r in found})} cells")
+            cells = [[(v, False) for v in r] for r in found]
+        else:
+            if len(by_name) != 3 or "key" in data:
+                missing = [k for k in ("row", "column", "value") if k not in data]
+                raise OverviewError(f"a row file takes 'row', 'column' and 'value' and no 'key' (missing: {missing})")
+            rows = read_rows(path, data.get("rows"))
+            text_file = path.suffix.lower() != ".json"
+            get = (lambda r, k: (r.get(k) is not None, r.get(k))) if text_file else dotted
+            at: dict[tuple[str, str], object] = {}
+            for record in rows:
+                got = [get(record, data[k]) for k in ("row", "column", "value")]
+                for (there, _), k in zip(got, ("row", "column", "value")):
+                    if not there:
+                        raise OverviewError(f"no column {data[k]!r} in a row of {rel}")
+                where = (str(got[0][1]), str(got[1][1]))
+                if where in at:
+                    raise OverviewError(f"{rel} gives row {where[0]!r}, column {where[1]!r} twice")
+                at[where] = got[2][1]
+            down, across = dict.fromkeys(r for r, _ in at), dict.fromkeys(c for _, c in at)
+            if not at or len(at) != len(down) * len(across):
+                raise OverviewError(f"{rel}: ragged, {len(at)} values for {len(down)} rows by {len(across)} columns")
+            cells = [[(at[r, c], text_file) for c in across] for r in down]
+        if (size := len(cells) * len(cells[0])) > MAP_CELLS:
+            raise OverviewError(f"{rel}: {size} cells, more than {MAP_CELLS}")
+
+        def number(value: object, text: bool) -> float:
+            if text:                                        # a CSV or TSV cell
+                try:
+                    value = int(value) if re.fullmatch(r"\s*[+-]?[0-9]+\s*", value) else float(value)
+                except ValueError:
+                    pass
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise OverviewError(f"{rel}: cell {value!r} is not a number")
+            return value
+
+        return [[number(v, text) for v, text in r] for r in cells]
+
+    def grid(self, data: dict) -> Grid:
+        table(data, "grid", {"type": str, "file": str, "scale": str, "alt": str},
+              {"key": str, "rows": str, "row": str, "column": str, "value": str, "title": str, "unit": str,
+               "format": str, "cells": bool, "xlabel": str, "ylabel": str})
+        rel, scale, spec, printed = data["file"], data["scale"], data.get("format"), data.get("cells", False)
+        if scale not in ("sequential", "diverging"):
+            raise OverviewError(f"scale {scale!r} is not sequential or diverging")
+        if spec is not None:
+            check_format(spec)
+        matrix = self.matrix(data)
+        flat = [v for r in matrix for v in r]
+        if printed and len(flat) > PRINTED_CELLS:
+            raise OverviewError(f"cells = true with {len(flat)} cells, more than {PRINTED_CELLS}")
+        if scale == "diverging":
+            high = max(abs(v) for v in flat)
+            low = -high
+        else:
+            low, high = min(flat), max(flat)
+        place = lambda v: (v - low) / (high - low) if high > low else (0.5 if scale == "diverging" else 0.0)
+        cells = tuple(tuple(Cell(place(v), shown(v, spec) if printed else "") for v in r) for r in matrix)
+        alt = self.required(data["alt"], "alt")
+        self.cited.add((f"grid {rel}", digest(json.dumps(matrix))))
+        self.files.append(RelPath(rel))
+        self.pictures.append(f"grid drawn from `{rel}`")
+        words = [self.prose(data.get(k, "")) for k in ("title", "unit")]
+        axes = [self.prose(data.get(k, "")) for k in ("xlabel", "ylabel")]
+        return Grid(words[0], words[1], bare(alt), *axes, scale, shown(low, spec), shown(high, spec), cells)
+
     # --- elements
 
     def element(self, data: object) -> Block | None:
@@ -1089,7 +1202,9 @@ class Reader:
             return Flow(tuple(steps), row)
         if kind == "compare":
             return self.compare(data)
-        raise OverviewError(f"type {kind!r} is not text, bars, table, picture, fold, flow or compare")
+        if kind == "grid":
+            return self.grid(data)
+        raise OverviewError(f"type {kind!r} is not text, bars, table, picture, fold, flow, compare or grid")
 
     def body(self, elements: list) -> tuple[Block, ...]:
         blocks = []
@@ -1146,7 +1261,7 @@ def word_lines(words: tuple[tuple[str, int], ...], cap: Words) -> list[str]:
 def draws(block: Block) -> bool:
     """Whether an element is a visual: a picture, bars with a row, a flow with a picture or in a row."""
     match block:
-        case Picture() | Compare():
+        case Picture() | Compare() | Grid():
             return True
         case Bars():
             return bool(block.rows)

@@ -1764,3 +1764,100 @@ def test_compare_rows_may_hold_different_units(tmp_path):
 def test_a_half_picture_caption_is_escaped(tmp_path):
     element = ('[[section.body]]\ntype = "picture"\nfile = "f.svg"\nhalf = true\ncaption = "<cap>"\nalt = "x"\n')
     assert "<b>&lt;cap&gt;</b>" in built(project(tmp_path, body(element), {"f.svg": "<svg/>"}))
+
+
+# --- build 7: grid ------------------------------------------------------------------------------------
+
+def grid(extra: str = 'scale = "sequential"\n', file: str = "results/m.json") -> str:
+    return f'[[section.body]]\ntype = "grid"\nfile = "{file}"\nalt = "a map"\n{extra}'
+
+
+def mapped(tmp_path: Path, element: str, data: str = "[[1, 2, 3], [4, 5, 9]]", name: str = "results/m.json") -> Path:
+    return project(tmp_path, body(element), {name: data})
+
+
+def fills(page: str) -> list[str]:
+    return re.findall(r'<rect [^>]*fill="(#[0-9a-f]{6})"', page)
+
+
+def test_grid_draws_a_sequential_map_with_its_ends_and_unit(tmp_path):
+    page = built(mapped(tmp_path, grid('scale = "sequential"\nunit = "mm"\ntitle = "Depth"\n')))
+    assert len(fills(page)) == 6 and fills(page)[0] == "#440154" and fills(page)[-1] == "#fde725"
+    assert re.search(r'<span>1</span>.*<span>9</span> <span>mm</span>', page)
+    assert 'aria-label="a map"' in page and "<text" not in page
+
+
+def test_grid_diverging_is_centred_on_zero(tmp_path):
+    page = built(mapped(tmp_path, grid('scale = "diverging"\n'), "[[-1, 0], [2, 4]]"))
+    assert fills(page)[1] == "#f7f7f7" and fills(page)[3] == "#b2182b"          # 0 and +4 of +-4
+    assert re.search(r"<span>-4</span>.*<span>4</span>", page)
+
+
+def test_grid_prints_cells_that_are_not_counted_as_words(tmp_path):
+    repo = mapped(tmp_path, grid('scale = "sequential"\ncells = true\nformat = ".1f"\n'))
+    page = built(repo)
+    assert page.count("<text") == 6 and ">9.0</text>" in page
+    (tmp_path / "b").mkdir()
+    assert words(repo)["dose"] == words(mapped(tmp_path / "b", grid('scale = "sequential"\nformat = ".1f"\n')))["dose"]
+
+
+def test_grid_reads_rows_and_columns_from_a_row_file(tmp_path):
+    data = "y,x,v\nb,q,1\nb,p,2\na,p,4\na,q,3\n"
+    element = grid('scale = "sequential"\nrow = "y"\ncolumn = "x"\nvalue = "v"\ncells = true\n', "results/m.csv")
+    page = built(mapped(tmp_path, element, data, "results/m.csv"))
+    assert re.findall(r">(\d)</text>", page) == ["1", "2", "3", "4"]      # rows b, a and columns q, p, as first seen
+
+
+def test_grid_reads_an_array_at_a_key(tmp_path):
+    page = built(mapped(tmp_path, grid('scale = "sequential"\nkey = "a.b"\n'), '{"a": {"b": [[1, 2]]}}'))
+    assert len(fills(page)) == 2
+
+
+@pytest.mark.parametrize("data, extra, said", [
+    ("[[1, 2], [3]]", "", "ragged"),
+    ("[]", "", "2-D"),
+    ("[1, 2]", "", "2-D"),
+    ('[[1, "2"]]', "", "not a number"),
+    ("[[1, true]]", "", "not a number"),
+    ("[[1, NaN]]", "", "not a number"),
+    (json.dumps([[0] * 4097]), "", "4097 cells"),
+    (json.dumps([[0] * 101]), "cells = true\n", "101 cells"),
+    ("[[1.5, 2]]", "", "needs a format"),
+    ("[[1, 2]]", 'format = "08d"\n', "format"),
+    ("[[1, 2]]", 'row = "y"\n', "'column'"),
+    ("[[1, 2]]", 'colour = "red"\n', "unknown key")])
+def test_grid_refusals(tmp_path, data, extra, said):
+    lines = refused(mapped(tmp_path, grid('scale = "sequential"\n' + extra), data))
+    assert any(l.startswith("section dose: ") and said in l for l in lines), lines
+
+
+@pytest.mark.parametrize("data, said", [("y,x,v\na,p,1\nb,q,2\n", "ragged"), ("y,x,v\na,p,1\na,p,2\n", "twice"),
+                                        ("y,x,v\na,p,n/a\n", "not a number"), ("y,x\na,p\n", "no column 'v'")])
+def test_grid_row_file_refusals(tmp_path, data, said):
+    element = grid('scale = "sequential"\nrow = "y"\ncolumn = "x"\nvalue = "v"\n', "results/m.csv")
+    lines = refused(mapped(tmp_path, element, data, "results/m.csv"))
+    assert any(said in l for l in lines), lines
+
+
+@pytest.mark.parametrize("extra, said", [("", "'scale'"), ('scale = "rainbow"\n', "sequential or diverging")])
+def test_grid_needs_a_scale(tmp_path, extra, said):
+    lines = refused(mapped(tmp_path, grid(extra)))
+    assert any(said in l for l in lines), lines
+
+
+def test_grid_values_are_in_the_hash_and_the_date(tmp_path):
+    repo = mapped(tmp_path, grid())
+    assert run(repo, "confirm", "dose").returncode == 0
+    assert "results/m.json" in (built(repo) and (repo / "plan/overview.sources.md").read_text())
+    (repo / "results/m.json").write_text("[[1, 2, 3], [4, 5, 8]]")
+    assert "(uncommitted changes)" in built(repo)
+    assert "section dose: its text or values changed" in run(repo, "check").stdout
+
+
+def test_grid_escapes_every_string():
+    from studykit.overview import Cell, Grid
+    from studykit.overview_page import render_grid
+    out = render_grid(Grid("<ttl>", "<unit>", "<alt>", "<across>", "<down>", "sequential", "<low>", "<high>",
+                           ((Cell(0.0, "<cell>"),),)))
+    for word in ("ttl", "unit", "alt", "across", "down", "low", "high", "cell"):
+        assert f"&lt;{word}&gt;" in out and f"<{word}>" not in out, word

@@ -4,8 +4,8 @@ import html
 import re
 from html.parser import HTMLParser
 
-from studykit.overview import (Bar, Bars, Block, CITED, Compare, END_SUP, SUP, WORD, Flow, Fold, Form, Image, Model,
-                               Picture, Section, Style, Table, Text, UNCOMMITTED, Value, bare)
+from studykit.overview import (Bar, Bars, Block, CITED, Compare, END_SUP, SUP, WORD, Flow, Fold, Form, Grid, Image,
+                               Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, Value, bare)
 
 
 # The approved page shell.
@@ -25,6 +25,8 @@ h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:
 .cv{display:grid;grid-template-columns:1fr 62px;gap:6px;align-items:center;margin:1px 0}
 .tk{position:absolute;left:0;right:68px;top:0;bottom:0}.tk i{position:absolute;top:0;bottom:0;border-left:2px solid #1b1b1b}
 .tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.tl.lower{text-align:left}
+.hm{display:block;width:100%;max-height:420px;margin:4px 0}.lg{display:flex;gap:6px;align-items:center;font-size:12px}
+.lg i{display:block;flex:1;max-width:220px;height:10px}.ax{font-size:11.5px;color:#555}
 img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
 .pair img{width:100%;max-width:146px}
 summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
@@ -124,6 +126,43 @@ def render_compare(c: Compare) -> str:
     return f'<div class="m">{title}<div class="key">{key}</div>{rows}</div>'
 
 
+# colour-blind-safe scales: viridis, and ColorBrewer's RdBu from blue to red
+PALETTES: dict[Scale, tuple[str, ...]] = {
+    "sequential": ("#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"),
+    "diverging": ("#2166ac", "#67a9cf", "#d1e5f0", "#f7f7f7", "#fddbc7", "#ef8a62", "#b2182b")}
+CELL = (40, 24)                                  # a cell's width and height in the drawing's own units
+
+
+def shade(palette: tuple[str, ...], at: float) -> tuple[int, int, int]:
+    """The colour at `at` (0 to 1) of a palette, between its two nearest stops."""
+    where = at * (len(palette) - 1)
+    k = min(int(where), len(palette) - 2)
+    ends = [tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in palette[k:k + 2]]
+    return tuple(round(a + (b - a) * (where - k)) for a, b in zip(*ends))
+
+
+def render_grid(g: Grid) -> str:
+    palette, (w, h) = PALETTES[g.scale], CELL
+    rects = []
+    for y, row in enumerate(g.cells):
+        for x, cell in enumerate(row):
+            r, gr, b = shade(palette, cell.at)
+            rects.append(f'<rect x="{x * w}" y="{y * h}" width="{w}" height="{h}" fill="#{r:02x}{gr:02x}{b:02x}"/>')
+            if cell.text:
+                ink = "#000" if 0.299 * r + 0.587 * gr + 0.114 * b > 140 else "#fff"
+                rects.append(f'<text x="{x * w + w // 2}" y="{y * h + h // 2}" fill="{ink}" font-size="10" '
+                             f'text-anchor="middle" dominant-baseline="central">{html.escape(cell.text)}</text>')
+    title = f"<h4>{rich(g.title)}</h4>" if g.title else ""
+    drawing = (f'<svg class="hm" viewBox="0 0 {len(g.cells[0]) * w} {len(g.cells) * h}" role="img" '
+               f'aria-label="{html.escape(g.alt)}">{"".join(rects)}</svg>')
+    unit = f" <span>{rich(g.unit)}</span>" if g.unit else ""
+    legend = (f'<div class="lg"><span>{esc(g.low)}</span> <i style="background:linear-gradient(90deg,{",".join(palette)})">'
+              f'</i> <span>{esc(g.high)}</span>{unit}</div>')
+    axes = [f"{rich(label)} {arrow}" for label, arrow in ((g.ylabel, "&#8595;"), (g.xlabel, "&#8594;")) if label]
+    axes = f'<div class="ax">{" &#183; ".join(axes)}</div>' if axes else ""
+    return f'<div class="m">{title}{axes}{drawing}{legend}</div>'
+
+
 def render_blocks(blocks: tuple[Block, ...]) -> str:
     out, pair = [], []
 
@@ -144,6 +183,8 @@ def render_blocks(blocks: tuple[Block, ...]) -> str:
                 out.append(render_bars(b))
             case Compare():
                 out.append(render_compare(b))
+            case Grid():
+                out.append(render_grid(b))
             case Table():
                 out.append("<table><tr>" + " ".join(f"<th>{rich(h)}</th>" for h in b.head) + "</tr>" + "".join(
                     "<tr>" + " ".join(f"<td>{rich(c)}</td>" for c in r) + "</tr>" for r in b.rows) + "</table>")
