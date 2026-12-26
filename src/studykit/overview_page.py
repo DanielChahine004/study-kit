@@ -148,8 +148,13 @@ def render_section(s: Section, number: int | None) -> str:
     dated = f"results saved {s.date}" if s.date else ""
     if s.objective_uncommitted and UNCOMMITTED not in s.date:
         dated = f"{dated} {UNCOMMITTED}".strip()
-    line = "; ".join(x for x in (rich(s.note), html.escape(dated)) if x)
-    line = f'<p class="d">{line[0].upper() + line[1:]}</p>' if line else ""
+    note = rich(s.note)
+    note = note[:1].upper() + note[1:]
+    if dated:                                  # the tool's own words: not counted against the cap
+        dated = dated if note else dated[0].upper() + dated[1:]
+        dated = f'<span class="{TOOL}">{html.escape(dated)}</span>'
+    line = "; ".join(x for x in (note, dated) if x)
+    line = f'<p class="d">{line}</p>' if line else ""
     body = render_blocks(s.body)
     if s.place == "gap":
         return f'<div class="gap">{mark}{line}{body}</div>'
@@ -159,6 +164,8 @@ def render_section(s: Section, number: int | None) -> str:
 
 
 INLINE = ("a", "b", "i", "span", "sub", "sup")          # tags that do not end a word
+TOOL = "tool"                                           # the class of a line the tool adds by itself
+UNCOUNTED = ("check", TOOL)                             # spans whose words are not the writer's
 
 
 class Visible(HTMLParser):
@@ -167,16 +174,16 @@ class Visible(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
-        self.unseen = 0          # open style, script, title, svg elements and "check the wording" badges
+        self.unseen = 0          # open style, script, title, svg elements and the tool's own spans
         self.folds = 0           # open <details>
         self.summary = False
         self.spans: list[bool] = []
 
     def handle_starttag(self, tag, attrs):
         if tag == "span":
-            badge = dict(attrs).get("class") == "check"
-            self.spans.append(badge)
-            self.unseen += badge
+            added = dict(attrs).get("class") in UNCOUNTED
+            self.spans.append(added)
+            self.unseen += added
         self.unseen += tag in ("style", "script", "title", "svg")
         self.folds += tag == "details"
         self.summary = self.summary or (tag == "summary" and self.folds == 1)

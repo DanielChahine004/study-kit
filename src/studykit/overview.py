@@ -90,9 +90,10 @@ project is read. A section's date is the latest commit date of its result files 
 "uncommitted changes" where one of them is changed. A fact that reads a git-ignored file is labelled that way,
 not refused.
 
-A page shows at most 550 visible words (kit.toml `[overview] word_cap` may only lower that): the words outside
-folds plus each fold's summary, a word being `\w[\w.,'-]*`; not style, script, title, SVG or alt text, nor the
-"check the wording" badges, which go on `confirm`. `check` and `build` print the total and each section's count.
+A page shows at most 550 visible words of the writer's (kit.toml `[overview] word_cap` may only lower that): the
+words outside folds plus each fold's summary, a word being `\w[\w.,'-]*`; not style, script, title, SVG or alt
+text, nor what the tool adds by itself (the "results saved DATE" line with any "(uncommitted changes)", and the
+"check the wording" badges). `check` and `build` print the total and each section's count.
 
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
@@ -1156,7 +1157,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = ())
         model = dataclasses.replace(model, words=word_counts(model))
         total = sum(n for _, n in model.words)
         if total > cap:
-            problems.append(f"page: {total} visible words, more than {cap}: fold or cut text")
+            problems.append(f"page: {total} visible words of yours, more than {cap}: fold or cut text")
         page = html.unescape(PAYLOAD.sub('src=""', render_html(model)))
         for name, text in ((PAGE, page), (SOURCES, MADE_LINK.sub("]", render_sources(model)))):
             problems += forbidden(name, text, patterns)

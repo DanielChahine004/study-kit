@@ -134,7 +134,7 @@ def test_build_fills_values_dates_and_writes_sources_apart(tmp_path):
     assert "The far edge is off by 0.21 millimetres." in page
     assert "The dose error is 2.6 percent." in page
     assert 'A study reports <span title="Author et al. 2022">1.7</span> percent.' in page
-    assert ">Results saved 2026-03-04</p>" in page
+    assert "><span class=\"tool\">Results saved 2026-03-04</span></p>" in page
     assert "<script" not in page and "results/a.csv" not in page
     sources = (repo / "plan/overview.sources.md").read_text()
     assert "results/a.csv" in sources and "Author et al. 2022" in sources and "lower ion-count error" in sources
@@ -1471,9 +1471,11 @@ type = "fold"
 summary = "inner summary unseen"
 body = [{ type = "text", text = "also hidden" }]
 '''
+    body = 'note = "Development runs"\n' + body
     counts = words(project(tmp_path, sub("text = 'The dose error is {dose} percent.'", body)))
-    # "3. Dose" (2), "Results saved 2026-03-04" (3), "The dose error is 2.6 percent." (6), "Show the long part" (4)
-    assert counts["dose"] == 15, counts
+    # "3. Dose" (2), the note (2), "The dose error is 2.6 percent." (6), "Show the long part" (4). Not counted: the
+    # tool's own "results saved 2026-03-04" and its "check the wording" badge
+    assert counts["dose"] == 14, counts
     assert counts["total"] == sum(n for k, n in counts.items() if k != "total"), counts
 
 
