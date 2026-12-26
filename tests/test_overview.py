@@ -2195,3 +2195,78 @@ def test_an_unexpected_error_is_one_line_with_exit_two(tmp_path, monkeypatch, ca
     monkeypatch.chdir(project(tmp_path))
     assert overview.main(["check"]) == 2
     assert capsys.readouterr().err == "internal error: RuntimeError: first second\n"
+
+
+# --- build 8: one call per script for named pictures --------------------------------------------------------
+
+NAMED = '''import sys
+from pathlib import Path
+with open("../calls.txt", "a") as log:
+    log.write(" ".join(a.partition("=")[0] for a in sys.argv[1:-1] + [sys.argv[-1]]) + chr(10))
+def draw(out, width):
+    Path(out).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="4"/>')
+if sys.argv[1] != "--pictures":
+    draw(sys.argv[1], 9)
+else:
+    for pair in sys.argv[2:]:
+        name, _, out = pair.partition("=")
+        assert out.endswith(".svg")
+        if name != "lost":
+            draw(out, {"left": 3, "right": 5}[name])
+'''
+
+
+def named(name: str, data: str) -> str:
+    return (f'[[section.body]]\ntype = "picture"\ndraw = "scripts/fig.py"\nname = "{name}"\ndata = ["{data}"]\n'
+            'format = "svg"\ncaption = "A map"\nalt = "a map"\n')
+
+
+def two_named(tmp_path: Path, first: str = "left", second: str = "right", extra: str = "") -> Path:
+    """The edge and dose sections each with a named picture of one script."""
+    toml = sub('by {edge} millimetres."\n', 'by {edge} millimetres."\n\n' + named(first, "results/d.json") + "\n",
+               body(named(second, "results/e.json") + extra))
+    return project(tmp_path / "in", toml, {"scripts/fig.py": NAMED, "results/d.json": "{}", "results/e.json": "{}"})
+
+
+def calls(repo: Path) -> list[str]:
+    return (repo.parent / "calls.txt").read_text().splitlines()
+
+
+def widths_drawn(page: str) -> list[str]:
+    return [re.search(r'width="(\d+)"', base64.b64decode(x).decode()).group(1)
+            for x in re.findall(r"data:image/svg\+xml;base64,([^\"]+)", page)]
+
+
+@pytest.fixture
+def folder(tmp_path):
+    (tmp_path / "in").mkdir()
+    return tmp_path
+
+
+def test_draw_named_pictures_of_a_script_are_one_call(folder):
+    repo = two_named(folder)
+    assert widths_drawn(built(repo)) == ["3", "5"]
+    assert calls(repo) == ["--pictures left right"]
+    said = (repo / "plan/overview.sources.md").read_text()
+    assert "drawn by `scripts/fig.py` (left) from `results/d.json`" in said
+    assert "drawn by `scripts/fig.py` (right) from `results/e.json`" in said
+
+
+def test_draw_a_picture_without_a_name_keeps_its_own_call(folder):
+    unnamed = "\n" + sub('name = "right"\n', "", named("right", "results/e.json"))
+    repo = two_named(folder, extra=unnamed)
+    assert widths_drawn(built(repo)) == ["3", "5", "9"]
+    assert sorted(calls(repo))[0] == "--pictures left right" and len(calls(repo)) == 2
+
+
+def test_draw_one_calls_data_is_checked_together(folder):
+    repo = two_named(folder)
+    (repo / "results/e.json").write_text("{ }")
+    assert built(repo).count("(uncommitted changes)") == 2
+
+
+@pytest.mark.parametrize("first, second, said", [("left", "lost", "for lost"), ("left", "left", "twice"),
+                                                 ("a b", "right", "name"), ("-x", "right", "name")])
+def test_draw_name_refusals(folder, first, second, said):
+    r = run(two_named(folder, first, second), "build")
+    assert r.returncode == 1 and said in r.stderr, r.stderr

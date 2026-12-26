@@ -112,7 +112,11 @@ alt text, nor what the tool adds by itself (the "results saved DATE" line with a
 A picture may instead say `draw = "scripts/fig.py"` and `data = ["results/a.json"]`, with `format = "png"` (the
 default) or "svg": `build` and `confirm` run that tracked script, with the running Python and without a shell, as
 `python SCRIPT OUT` in the project folder, OUT being a file in a temporary folder that is removed afterwards. A
-non-zero exit, no output or more than 120 s fails the build. So does a script that changes a file `git status` lists (named in the\nrefusal and not restored) or leaves anything but a plain file at OUT. Every process it started is killed. `check` only validates the paths unless given
+non-zero exit, no output or more than 120 s fails the build. So does a script that changes a file `git status` lists (named in the\nrefusal and not restored) or leaves anything but a plain file at OUT. Every process it started is killed.
+Pictures that also give `name = "tiles"` (letters, digits, "-", "_", not first a "-" or "_") and share a `draw`
+script are drawn by one call, `python SCRIPT --pictures NAME=OUT [NAME=OUT ...]`: every OUT must be there
+afterwards, the 120 s are for the call, and an uncommitted change in any of their data files marks every section
+the call draws. `check` only validates the paths unless given
 --draw, and says which sections it therefore cannot compare. The script must draw the same bytes from the same
 data (in matplotlib, SVG needs metadata={"Date": None} and a fixed svg.hashsalt). Script and data files count in
 the section's date and "(uncommitted changes)". Numbers drawn inside any picture are NOT checked.
@@ -168,6 +172,7 @@ import tomllib
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NewType
@@ -195,6 +200,7 @@ LETTER = r"[^\W\d_]"
 JOINER = re.compile(rf"(?<={LETTER})-*[,_][,_-]*(?={LETTER})")      # "," or "_" between letters parts two words
 HYPHEN = re.compile(rf"(?<={LETTER})-+(?={LETTER})")               # a hyphen does in a chain of three parts or more
 ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
+PICTURE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")     # of a drawn picture that shares its script's call
 PICTURE_BYTES = 2_000_000            # the largest picture a page takes
 SERIES = (Colour("#0072b2"), Colour("#999999"))      # ours and theirs, where compare names no colours
 GAP_WORDS = 40                       # gap notes holding fewer words together need no visual
@@ -828,14 +834,61 @@ def repository_state(root: Path) -> dict[str, str]:
     return state
 
 
+class Drawings:
+    """The page's named drawn pictures: those of one script are drawn by one call, when the first is asked for."""
+
+    def __init__(self, root: Path, sections: list):
+        self.root = root
+        self.uses: dict[tuple[str, str], int] = {}             # (script, name): pictures that give it
+        self.forms: dict[str, dict[str, str]] = {}             # script: name: format
+        self.data: dict[tuple[str, bool], list[RelPath]] = {}   # (script, True): every file its one call reads
+        self.done: dict[str, dict[str, bytes] | OverviewError] = {}
+        pending = list(sections)
+        while pending:
+            item = pending.pop(0)
+            if not isinstance(item, dict):
+                continue
+            pending[:0] = item.get("body", []) if isinstance(item.get("body"), list) else []
+            rel, name, form = item.get("draw"), item.get("name"), item.get("format", "png")
+            if not (item.get("type") == "picture" and isinstance(rel, str) and isinstance(name, str)
+                    and PICTURE_NAME.fullmatch(name) and form in ("png", "svg")):
+                continue
+            self.uses[rel, name] = self.uses.get((rel, name), 0) + 1
+            self.forms.setdefault(rel, {})[name] = form
+            sources = item.get("data") if isinstance(item.get("data"), list) else []
+            self.data.setdefault((rel, True), []).extend(RelPath(s) for s in sources if isinstance(s, str))
+
+    def named(self, rel: str, name: str) -> bytes:
+        if rel not in self.done:
+            try:
+                self.done[rel] = run_named(self.root, rel, self.forms[rel])
+            except OverviewError as e:
+                self.done[rel] = e
+        if isinstance(found := self.done[rel], OverviewError):
+            raise found
+        return found[name]
+
+
 def run_drawing(root: Path, rel: str, form: str) -> bytes:
-    """What `python SCRIPT OUT`, run in the project, writes to OUT, a file in a folder made and removed here."""
+    """What `python SCRIPT OUT`, run in the project, writes to OUT."""
+    return run_script(root, rel, {"": f"picture.{form}"}, lambda outs: [str(outs[""])])[""]
+
+
+def run_named(root: Path, rel: str, forms: dict[str, str]) -> dict[str, bytes]:
+    """What `python SCRIPT --pictures NAME=OUT ...` writes to each OUT."""
+    return run_script(root, rel, {n: f"{n}.{form}" for n, form in forms.items()},
+                      lambda outs: ["--pictures", *(f"{n}={out}" for n, out in outs.items())])
+
+
+def run_script(root: Path, rel: str, files: dict[str, str],
+               arguments: Callable[[dict[str, Path]], list[str]]) -> dict[str, bytes]:
+    """One run of a drawing script in the project, its output files in a folder made and removed here."""
     if os.name != "posix":
         raise OverviewError("drawing scripts need a POSIX system, to stop every process one starts")
     with tempfile.TemporaryDirectory(prefix="overview-") as folder, tempfile.TemporaryFile() as errors:
-        out = Path(folder) / f"picture.{form}"
+        outs = {name: Path(folder) / file for name, file in files.items()}
         before = repository_state(root)
-        script = subprocess.Popen([sys.executable, str(root / rel), str(out)], cwd=root, stdin=subprocess.DEVNULL,
+        script = subprocess.Popen([sys.executable, str(root / rel), *arguments(outs)], cwd=root, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True,
                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         late = False
@@ -857,11 +910,15 @@ def run_drawing(root: Path, rel: str, form: str) -> bytes:
             errors.seek(0)
             tail = " | ".join(errors.read().decode(errors="replace").strip().splitlines()[-5:])
             raise OverviewError(f"drawing script {rel} failed with exit {script.returncode}: {tail}")
-        if out.is_symlink() or (out.exists() and not out.is_file()) or out.resolve().parent != Path(folder).resolve():
-            raise OverviewError(f"drawing script {rel}: what it left at the output path is not a plain file there")
-        if not out.exists() or not out.stat().st_size:
-            raise OverviewError(f"drawing script {rel} wrote no picture to the path it was given")
-        return out.read_bytes()
+        found = {}
+        for name, out in outs.items():
+            which = f" for {name}" if name else ""
+            if out.is_symlink() or (out.exists() and not out.is_file()) or out.resolve().parent != Path(folder).resolve():
+                raise OverviewError(f"drawing script {rel}: what it left at the output path{which} is not a plain file there")
+            if not out.exists() or not out.stat().st_size:
+                raise OverviewError(f"drawing script {rel} wrote no picture to the path it was given{which}")
+            found[name] = out.read_bytes()
+        return found
 
 
 # --- pictures ----------------------------------------------------------------------------------
@@ -984,9 +1041,11 @@ class Reader:
 
     def __init__(self, root: Path, at: str, values: dict[EntryName, Value], declared: dict,
                  failed: dict[EntryName, str], terms: tuple[str, ...], colours: dict[str, Colour],
-                 patterns: list[re.Pattern], draw: bool):
+                 patterns: list[re.Pattern], draw: bool, drawings: "Drawings"):
         self.root, self.at, self.values, self.declared = root, at, values, declared
         self.draw = draw                                  # whether drawing scripts are run
+        self.drawings = drawings
+        self.together: list[RelPath] = []                 # data of a shared drawing call: dirty-checked, not dated
         self.files: list[RelPath] = []                    # files read besides the entries': dated with them
         self.undrawn = False                              # a drawn picture was left out, so no hash to compare
         self.failed, self.terms, self.colours, self.patterns = failed, terms, colours, patterns
@@ -1110,7 +1169,7 @@ class Reader:
 
     def drawn(self, data: dict) -> Image:
         """The picture a tracked script of the project draws from tracked data files; run only when drawing."""
-        rel, form, sources = data["draw"], data.get("format", "png"), data["data"]
+        rel, form, sources, name = data["draw"], data.get("format", "png"), data["data"], data.get("name")
         if form not in ("png", "svg"):
             raise OverviewError(f"format {form!r} is not png or svg")
         script = project_file(self.root, rel, "drawing script")
@@ -1118,18 +1177,23 @@ class Reader:
             raise OverviewError(f"drawing script {rel} is not a .py file")
         if not sources or not all(isinstance(n, str) for n in sources):
             raise OverviewError("'data' must list the result files the script reads")
-        for name in sources:
-            project_file(self.root, name, "data file")
+        if name is not None and not PICTURE_NAME.fullmatch(name):
+            raise OverviewError(f"name {name!r} is not letters, digits, - and _, starting with a letter or digit")
+        if self.drawings.uses.get((rel, name), 0) > 1:
+            raise OverviewError(f"name {name!r} is given twice for {rel}")
+        for source in sources:
+            project_file(self.root, source, "data file")
         alt = self.alt(data, rel)
         self.files += [RelPath(rel), *map(RelPath, sources)]
-        self.pictures.append(f"picture drawn by `{rel}` from " + ", ".join(f"`{n}`" for n in sources)
+        self.together += self.drawings.data.get((rel, name is not None), [])
+        self.pictures.append(f"picture drawn by `{rel}`" + (f" ({name})" if name else "") + " from " + ", ".join(f"`{n}`" for n in sources)
                              + " (numbers inside it are not checked)")
         if not self.draw:
             self.undrawn = True
             return Image(DataUri(""), alt, "")
-        raw = run_drawing(self.root, rel, form)
+        raw = run_drawing(self.root, rel, form) if name is None else self.drawings.named(rel, name)
         uri, inside = self.embed(raw, f".{form}", f"drawn by {rel}")
-        self.cited.add((f"drawn by {rel}", hashlib.sha256(raw).hexdigest()[:16]))
+        self.cited.add((f"drawn by {rel}" + (f" ({name})" if name else ""), hashlib.sha256(raw).hexdigest()[:16]))
         return Image(uri, alt, "", inside)
 
     # --- bars
@@ -1407,7 +1471,7 @@ class Reader:
                 if "file" in data:
                     raise OverviewError("a picture takes either 'file' or 'draw'")
                 table(data, "picture", {"type": str, "draw": str, "data": list, "caption": str, "alt": str},
-                      {"half": bool, "width": int, "format": str})
+                      {"half": bool, "width": int, "format": str, "name": str})
             else:
                 table(data, "picture", {"type": str, "file": str, "caption": str, "alt": str},
                       {"half": bool, "width": int, "produced_by": str})
@@ -1464,9 +1528,11 @@ class Reader:
         return tuple(blocks)
 
 
-def commit_date(root: Path, files: list[RelPath]) -> str:
-    """The latest commit date of the files, saying so where one has uncommitted changes."""
+def commit_date(root: Path, files: list[RelPath], together: list[RelPath] = []) -> str:
+    """The latest commit date of the files, saying so where one, or one of `together`, has uncommitted changes."""
     dates, dirty = [], False
+    for f in dict.fromkeys(n for rel in together for n in both(root, rel, "file") if (root / n).is_file()):
+        dirty = dirty or bool(git(root, "status", "--porcelain", "--ignored", "--", f).stdout.strip())
     for f in dict.fromkeys(n for rel in files for n in both(root, rel, "file")):
         log = git(root, "log", "-1", "--format=%cs", "--", f)
         status = git(root, "status", "--porcelain", "--ignored", "--", f)
@@ -1595,8 +1661,10 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
         except OverviewError as e:
             problems.append(f"[overview] not_shown: {e}")
 
+    drawings = Drawings(root, data["section"])
+
     def reader(at: str) -> Reader:
-        return Reader(root, at, values, declared, failed, tuple(terms), colours, patterns, draw)
+        return Reader(root, at, values, declared, failed, tuple(terms), colours, patterns, draw, drawings)
 
     heads = {}
     for key in ("title", "lead"):
@@ -1668,7 +1736,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
         code = (RelPath(values[e].code.partition("#")[0]) for e in cited if values[e].code)
         try:
             read = [*(f for e in cited for f in values[e].files), *code, *r.files]
-            date = commit_date(root, list(dict.fromkeys(read)))
+            date = commit_date(root, list(dict.fromkeys(read)), r.together)
         except OverviewError as e:
             date = ""
             problems += [f"{at}: {why}" for why in e.problems]
