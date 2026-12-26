@@ -8,13 +8,16 @@ Fixed phrases are exempt through kit.toml `[checks] pronoun_opening_ok = ["It fo
 a sentence that starts with one of them is not flagged.
 
 Joined and broken words in others' Overleaf edits. For each sentence that report/edits-<paper>.json
-lists as still `intact`: (a) a token that is not a word but splits into two words ("whiledepth" ->
+lists as still `intact` (its `new_words`, the words the paper did not hold before the edit, never count as the
+paper's own): (a) a token that is not a word but splits into two words ("whiledepth" ->
 "while depth"), and (b) a three-digit decade ("199s"). Words are those of the `pyspellchecker`
 package's list plus every word the paper's own text uses; LaTeX commands, citation keys and math are
 dropped first (register.prose); a token with a capital after its first letter or a digit is not
 checked.
 """
 import re
+from collections.abc import Sequence
+from typing import TypedDict
 
 from studykit import register
 
@@ -82,15 +85,30 @@ def split_of(token, known):
     return None
 
 
-def joined_words(edits, own_text):
+class Edit(TypedDict):
+    """One entry of report/edits-<paper>.json, as far as this check reads it."""
+    intact: bool
+    file: str
+    line: int
+    tex: str
+    new_words: list[str]      # lower-case words of the sentence that the text before the edit did not hold
+
+
+def joined_words(edits: Sequence[Edit], own_text: str, ok: Sequence[str] = ()) -> list[tuple[str, int, str]]:
     """[(file, line, message)] for each intact edit with a joined word or a three-digit decade.
-    edits: the `edits` list of report/edits-<paper>.json; own_text: the paper's own text, whose words count as known."""
+    A word is known if it is in the dictionary, or in the paper's own text (own_text) and not one the edit
+    brought in: a pulled joined word is in the paper too. `ok` lists words the dictionary lacks (any case)."""
     sp = _speller()
-    known = {w for w in sp.word_frequency.dictionary} | words_of(own_text)
+    dictionary = set(sp.word_frequency.dictionary)
+    own = words_of(own_text)
     out = []
     for e in edits:
         if not e["intact"]:
             continue
+        if "new_words" not in e:
+            raise ValueError("the edits report was written by an older study-kit and holds no new_words: "
+                             "run `python -m studykit edits <paper>` and commit it")
+        known = dictionary | {w.lower() for w in ok} | (own - set(e["new_words"]))
         where = (e["file"], e["line"])
         text = register.prose(e["tex"])
         text = re.sub(r"\\[A-Za-z]+\*?", " ", text)

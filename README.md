@@ -98,6 +98,9 @@ command = "python -m pytest -q -m 'not slow and not release'"     # the default
 figure_look = true                 # false: no journal-look checks in save() (see "Figure look")
 panel_labels = true                # false: no panel-letter check in save(), no caption test
 panel_labels_allow = []            # figure labels or file stems exempt from the caption test
+own_authors = []                   # surnames of your group (matched to the .bib author field): the register report
+                                   # lists each citation of only their papers; unset, it says "not checked"
+joined_words_ok = []               # real words the joined-word check splits, e.g. ["pointwise"]
 machine_paths_allow = []           # globs of tracked files allowed to name a machine path
 machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # the default
 ```
@@ -121,7 +124,7 @@ drafts it built are force-pushed as the one-commit `drafts` branch once the remo
   them; with no paths, every paper's `sections/*.tex` from kit.toml. It fails if any word would move.
   `--check` changes nothing and exits 1 if a file would change.
 - `python -m studykit register [paper] [--out DIR]`: writes `report/register-<paper>.md`, lines a pattern
-  flags for a reader (R1, R4, R5, R6, the words of T1-T10, history wording, floats placed with h, files
+  flags for a reader (R1, R4, R5, R6, the words of T1-T10, history wording, sentences over 60 words, citations of only own papers, Method plan points that justify, files
   without `% !TeX root`, an unwritten brief); never a failure. `Register off: R4, T8` in
   `report/writing-terms.md` drops rules. A paper repo's pixi task: `register = "python -m studykit register"`.
 - `studykit.fresh.run(root, command)`: runs a command on the last commit in a local clone, with an
@@ -245,6 +248,12 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_every_reference_is_tied_to_its_noun`: no `Table \ref{...}` with a plain space (lists and ranges pass).
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
+
+## Next release
+
+- `test_no_float_is_placed_with_h`: no figure or table with `h` or `H` in its placement (was a report line).
+- `test_a_divided_section_opens_with_a_paragraph`: R2, a section of three or more subsections has an opening paragraph.
+- `report/edits-<paper>.json` gains `new_words`, so a pulled joined word is caught; rerun `python -m studykit edits <paper>` once.
 
 ## Added in 1.24
 

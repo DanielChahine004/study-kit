@@ -25,6 +25,8 @@
     panel_labels_allow = []               # figure labels or file stems whose caption need not name every panel
     ai_disclosure = true                  # each paper's AI-tools paragraph names the model families the git history shows
     pronoun_opening_ok = []               # sentence starts exempt from R14 (a sentence opening "It", "They", "This is" ...), e.g. "It follows that"
+    own_authors = []                      # surnames of the authors' group: the register report lists citations of only their papers
+    joined_words_ok = []                  # words others' edits may hold that the dictionary lacks, e.g. "pointwise"
     machine_paths_allow = []              # globs of tracked files allowed to hold a machine path
     machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # globs the scan skips
 
@@ -64,7 +66,7 @@ import tomllib
 from pathlib import Path
 
 DEFAULTS = {"names": ["GATE"], "overfull_pt": 1.0, "min_text_pt": 6.5, "panel_labels": True, "figure_look": True, "purpose_plan": True, "ai_disclosure": True, "panel_labels_allow": [],
-            "machine_paths_allow": [], "pronoun_opening_ok": [],
+            "machine_paths_allow": [], "pronoun_opening_ok": [], "own_authors": [], "joined_words_ok": [],
             "machine_paths_exclude": ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]}
 
 
