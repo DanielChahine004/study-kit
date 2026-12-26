@@ -52,7 +52,8 @@ plan/overview.toml:
     type = "fold"                      # summary; body = the nested elements ([[section.body.body]])
     type = "compare"                   # series = [ours, theirs], items = [{ label, value, against, target?,
                                        #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher". Each
-                                       #   row is one quantity, on its own scale; its values share one unit.
+                                       #   row is one quantity, on its own scale; its values share one unit (set
+                                       #   unit where some carry none; a "%" format counts the cell times 100).
                                        #   axis = "log": dots on decade ticks, values above zero
     type = "grid"                      # a map: file, scale = "sequential"|"diverging" (centred on zero), alt;
                                        #   a JSON 2-D array (at key = "a.b"), or row, column, value columns of a
@@ -1011,7 +1012,9 @@ class Reader:
         if value is None:
             return None
         number, unit, said = value.number, "", value.text
-        if number is None:
+        if number is not None and said.endswith("%"):          # a percent format: the cell holds a fraction
+            number, unit, said = 100 * number, "%", said[:-1].rstrip()
+        elif number is None:
             sign = re.match(rf"(?:[{BOUND}]{GAP})?", said).group()
             found = None if value.form == "date" else ONE_NUMBER.fullmatch(said[len(sign):])
             if not found:
@@ -1049,6 +1052,9 @@ class Reader:
             units = dict.fromkeys(u for u in (bare(unit), *(q[1] for q in given if q)) if u)
             if len(units) > 1:
                 raise OverviewError(f"row {bare(label)!r} holds values of different units: {', '.join(units)}")
+            if units and not bare(unit) and any(not q[1] for q in given if q):
+                raise OverviewError(f"row {bare(label)!r} has a value in {next(iter(units))} and one with no unit: "
+                                    f"set unit = \"...\" on the row if they share it")
             found.append((label, next(iter(units), ""), given))
         rows = []
         for label, unit, given in found:

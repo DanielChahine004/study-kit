@@ -1708,7 +1708,7 @@ def test_compare_draws_both_on_one_scale_with_a_tick_at_the_target(tmp_path):
 
 
 def test_compare_states_the_unit_once_in_the_row(tmp_path):
-    element = sub('value = "a", against = "b", target = "c"', 'value = "mm", against = "b"', COMPARE)
+    element = sub('value = "a", against = "b", target = "c"', 'value = "mm", against = "b", unit = "mm"', COMPARE)
     page = built(compared(tmp_path, element))
     assert "(mm)" in page and "3 mm" not in page and page.count("mm)") == 1
     assert widths(page) == ["75.0", "100.0"]
@@ -1749,14 +1749,15 @@ def test_compare_values_are_in_the_hash(tmp_path):
 
 
 def test_compare_scales_each_row_by_itself(tmp_path):
-    element = sub('target = "c" }', 'target = "c" }, { label = "Dose", value = "mm", against = "c" }', COMPARE)
+    element = sub('target = "c" }', 'target = "c" }, { label = "Dose", value = "mm", against = "c", unit = "mm" }', COMPARE)
     page = built(compared(tmp_path, element))
     assert widths(page) == ["25.0", "100.0", "100.0", "66.7"]          # 1, 4 of 4; 3 mm, 2 of 3
     assert page.count("(mm)") == 1
 
 
 def test_compare_rows_may_hold_different_units(tmp_path):
-    element = sub('target = "c" }', 'target = "c", unit = "cm" }, { label = "Dose", value = "mm", against = "b" }', COMPARE)
+    element = sub('target = "c" }', 'target = "c", unit = "cm" }, { label = "Dose", value = "mm", against = "b", unit = "mm" }',
+                  COMPARE)
     page = built(compared(tmp_path, element))
     assert "(cm)" in page and "(mm)" in page
 
@@ -1895,3 +1896,41 @@ def test_log_axis_zero_is_fine_on_a_linear_one(tmp_path):
 def test_grid_prints_no_negative_zero(tmp_path):
     page = built(mapped(tmp_path, grid('scale = "diverging"\ncells = true\nformat = ".1f"\n'), "[[-0.001, 2]]"))
     assert ">0.0</text>" in page and "-0.0<" not in page
+
+
+# --- build 8: compare units and legends ----------------------------------------------------------------
+
+def from_csv(name: str, fmt: str) -> str:
+    return f'{name} = {{ file = "results/v.csv", where = {{ k = "{name}" }}, column = "v", format = "{fmt}" }}\n'
+
+
+def two_rows(tmp_path: Path, values: str, data: str, element: str) -> Path:
+    return project(tmp_path, sub(OLD, OLD + "\n" + values, body(element)), {"results/v.csv": "k,v\n" + data})
+
+
+ONE_ROW = sub(', target = "c"', "", COMPARE)
+
+
+def test_compare_a_percent_format_scales_by_a_hundred(tmp_path):
+    values = from_csv("a", ".1%") + 'b = { cite = "x", value = "30 %" }\n'
+    page = built(two_rows(tmp_path, values, "a,0.21\n", ONE_ROW))
+    assert widths(page) == ["70.0", "100.0"]                         # 21 % and 30 % on one scale
+    assert page.count("(%)") == 1 and ">21.0</span></span>" not in page and ">21.0</span>" in page
+
+
+@pytest.mark.parametrize("values, data", [
+    (from_csv("a", ".2f") + 'b = { cite = "x", value = "1.7 cm" }\n', "a,0.21\n"),
+    (from_csv("a", ".0%") + from_csv("b", ".0f"), "a,0.21\nb,30\n")])
+def test_compare_a_unit_is_not_lent_to_a_value_without_one(tmp_path, values, data):
+    lines = refused(two_rows(tmp_path, values, data, ONE_ROW))
+    assert any("set unit" in l for l in lines), lines
+
+
+def test_compare_two_blocks_with_the_same_series_print_one_legend(tmp_path):
+    block = sub('title = "Errors"\n', "", ONE_ROW)
+    assert built(compared(tmp_path, block + "\n" + block)).count('<div class="key">') == 1
+
+
+def test_compare_blocks_with_other_series_keep_their_legends(tmp_path):
+    other = sub('["ours", "theirs"]', '["ours", "plan"]', ONE_ROW)
+    assert built(compared(tmp_path, ONE_ROW + "\n" + other)).count('<div class="key">') == 2

@@ -131,7 +131,7 @@ def log_axis(r: CompareRow, colours: tuple[str, str]) -> str:
     return f'<svg class="lx" viewBox="0 0 300 40">{"".join(out)}</svg><div class="pt">{said}</div>'
 
 
-def render_compare(c: Compare) -> str:
+def render_compare(c: Compare, legend: bool) -> str:
     def bar(b: Bar, colour: str) -> str:
         return (f'<div class="cv"><span class="t"><i style="width:{b.percent:.1f}%;background:{colour}"></i></span> '
                 f'<span class="v">{esc(b.shown)}</span></div>')
@@ -150,7 +150,8 @@ def render_compare(c: Compare) -> str:
                  + (log_axis(r, c.colours) if r.decades else
                     f"{bar(r.ours, c.colours[0])}{bar(r.other, c.colours[1])}{tick}")
                  + f"</div>{target}</div></div>")
-    return f'<div class="m">{title}<div class="key">{key}</div>{rows}</div>'
+    key = f'<div class="key">{key}</div>' if legend else ""
+    return f'<div class="m">{title}{key}{rows}</div>'
 
 
 # colour-blind-safe scales: viridis, and ColorBrewer's RdBu from blue to red
@@ -190,8 +191,10 @@ def render_grid(g: Grid) -> str:
     return f'<div class="m">{title}{axes}{drawing}{legend}</div>'
 
 
-def render_blocks(blocks: tuple[Block, ...]) -> str:
+def render_blocks(blocks: tuple[Block, ...], keyed: set | None = None) -> str:
+    """The elements of a section; `keyed` holds the compare legends it has already shown."""
     out, pair = [], []
+    keyed = set() if keyed is None else keyed
 
     def close_pair() -> None:
         if pair:
@@ -209,7 +212,8 @@ def render_blocks(blocks: tuple[Block, ...]) -> str:
             case Bars():
                 out.append(render_bars(b))
             case Compare():
-                out.append(render_compare(b))
+                out.append(render_compare(b, (b.series, b.colours) not in keyed))
+                keyed.add((b.series, b.colours))
             case Grid():
                 out.append(render_grid(b))
             case Table():
@@ -219,7 +223,7 @@ def render_blocks(blocks: tuple[Block, ...]) -> str:
                 size = f' style="width:100%;max-width:{b.width}px"' if b.width else ""
                 out.append(f'{img(b.image, size)}<p class="s">{rich(b.caption)}</p>')
             case Fold():
-                out.append(f"<details><summary>{rich(b.summary)}</summary>{render_blocks(b.body)}</details>")
+                out.append(f"<details><summary>{rich(b.summary)}</summary>{render_blocks(b.body, set(keyed))}</details>")
             case Flow():
                 items = []
                 for n, step in enumerate(b.steps):
