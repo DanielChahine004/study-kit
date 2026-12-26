@@ -39,12 +39,12 @@ NEWLABEL = re.compile(r"\\newlabel\{([^}]+)\}\{\{([^{}]*)\}")
 MACROS = r"""\makeatletter
 \providecommand\extlabel[3]{\@namedef{ext@n@#1}{#2}\@namedef{ext@v@#1}{#3}}
 \providecommand\extref[1]{\@ifundefined{ext@v@#1}%
-  {\PackageError{xref}{The other document has no label `#1'}{Run: python -m studykit xref}}%
+  {\PackageError{xref}{The other document has no label `#1'}{Build both documents again}}%
   {\@nameuse{ext@v@#1}}}
 \newcount\supp@secno
 \def\supp@note#1{\ (Supplementary Material)\expandafter\xdef\csname ext@s@#1\endcsname{\the\supp@secno}}
 \providecommand\suppref[1]{\@ifundefined{ext@v@#1}%
-  {\PackageError{xref}{The supplement has no label `#1'}{Run: python -m studykit xref}}%
+  {\PackageError{xref}{The supplement has no label `#1'}{Build both documents again}}%
   {\@nameuse{ext@n@#1}~\@nameuse{ext@v@#1}%
    \@ifundefined{ext@s@#1}{\supp@note{#1}}{\ifnum\@nameuse{ext@s@#1}=\supp@secno\else\supp@note{#1}\fi}}}
 \AtBeginDocument{\let\supp@section\section\renewcommand\section{\global\advance\supp@secno by 1 \supp@section}}

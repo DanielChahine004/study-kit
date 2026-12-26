@@ -59,6 +59,7 @@ from studykit.config import paper_dir as P  # noqa: E402  a writeup's folder fro
 LEFT_OUT = {"draft.tex", "sources.tex"}       # at the paper's root; Overleaf never sees them
 SYNC = "report/overleaf-sync.json"
 TRAILER = "Repository-Commit"
+COMMENT = "a comment"
 
 
 def remote(paper):
@@ -81,22 +82,32 @@ def out(*args, **kw):
 # --- the markup -------------------------------------------------------------------------
 
 FACTDEF = re.compile(r"^\\factdef\{([^{}]*)\}\{", re.M)
-MARKUP = re.compile(r"(?P<input>^[ \t]*\\input\{sources\}[^\n]*\n)"
+_MARKUP = (r"(?P<input>^[ \t]*\\input\{sources\}[^\n]*\n)"
                     r"|(?P<star>[ \t]*(?:\n[ \t]*)?\\claim\*\{(?P<skeys>[^{}]*)\})"
                     r"|\\claim\{(?P<keys>[^{}]*)\}"
-                    r"|\\fact\{(?P<fact>[^{}]*)\}", re.M)
+                    r"|\\fact\{(?P<fact>[^{}]*)\}")
+MARKUP_KEPT = re.compile(_MARKUP, re.M)         # exports made before comments were left out
+# a comment is the authors' note, not the paper: a whole comment line goes; a comment after text
+# leaves its bare % (which keeps the line joined as TeX reads it). "\%" and "%20" in a URL stay.
+COMMENT_LINE = re.compile(r"^[ \t]*%[^\n]*\n", re.M)
+MARKUP = re.compile(r"(?P<line>^[ \t]*%[^\n]*\n)|(?P<tail>(?<!\\)%[ \t]+[^\n]*)|" + _MARKUP, re.M)
 NATBIB = re.compile(r"^[^%\n]*\\usepackage(?:\[[^\]]*\])?\{[^}]*\bnatbib\b", re.M)
 
 
 class Markup:
     r"""What \fact and \claim print in the journal build, from a commit's sources.tex."""
 
-    def __init__(self, sources_tex, natbib):
+    def __init__(self, sources_tex, natbib, comments=False):
+        """comments=True keeps comments in the plain text, as exports made before 1.28 did."""
         self.values = factdefs(sources_tex)
+        self.rx = MARKUP_KEPT if comments else MARKUP
         self.cite = "\\citep" if natbib else "\\cite"
 
     def plain(self, m):
-        if m["input"] is not None or m["star"] is not None:
+        g = m.groupdict()
+        if g.get("tail") is not None:
+            return "%"
+        if g.get("line") is not None or m["input"] is not None or m["star"] is not None:
             return ""
         if m["keys"] is not None:
             keys = []
@@ -112,7 +123,7 @@ class Markup:
     def flatten(self, marked):
         """The plain text, and each span (start, end, marked text, what it is) within it."""
         parts, spans, pos, n = [], [], 0, 0
-        for m in MARKUP.finditer(marked):
+        for m in self.rx.finditer(marked):
             if m["fact"] is not None and m["fact"] not in self.values and in_comment(marked, m.start()):
                 continue
             parts.append(marked[pos:m.start()])
@@ -148,6 +159,8 @@ def in_comment(text, pos):
 
 
 def describe(m):
+    if m.groupdict().get("line") is not None or m.groupdict().get("tail") is not None:
+        return COMMENT
     if m["fact"] is not None:
         return f"\\fact{{{m['fact']}}}"
     if m["keys"] is not None:
@@ -291,20 +304,24 @@ def blob(spec, root=ROOT):
     return r.stdout if r.returncode == 0 else None
 
 
-def markup_at(rev, paper, root=ROOT):
+def markup_at(rev, paper, root=ROOT, comments=False):
     main = (blob(f"{rev}:{P(paper)}/main.tex", root) or b"").decode()
-    return Markup((blob(f"{rev}:{P(paper)}/sources.tex", root) or b"").decode(), bool(NATBIB.search(main)))
+    return Markup((blob(f"{rev}:{P(paper)}/sources.tex", root) or b"").decode(), bool(NATBIB.search(main)), comments)
 
 
-def plain_tree(rev, paper, root=ROOT):
-    """The tree Overleaf gets for the paper as it is at rev."""
-    mk = markup_at(rev, paper, root)
+def plain_tree(rev, paper, root=ROOT, comments=False):
+    """The tree Overleaf gets for the paper as it is at rev: the paper's text alone, with no markup and
+    no comments (comments=True keeps them, as exports made before 1.28 did)."""
+    mk = markup_at(rev, paper, root, comments)
     entries = []
     for path, (mode, sha) in sorted(files(f"{rev}:{P(paper)}", root).items()):
         if path in LEFT_OUT:
             continue
         if path.endswith(".tex"):
             text, _ = mk.flatten(blob(sha, root).decode())
+            sha = out("hash-object", "-w", "--stdin", root=root, data=text.encode())
+        elif path.endswith(".bib") and not comments:
+            text = COMMENT_LINE.sub("", blob(sha, root).decode())
             sha = out("hash-object", "-w", "--stdin", root=root, data=text.encode())
         entries.append(f"{mode} {sha}\t{path}")
     with tempfile.TemporaryDirectory() as d:
@@ -369,7 +386,7 @@ def push(paper, rem=None, root=ROOT, adopt=False, changes_others=False):
         raise SystemExit("\n".join(lines))
     if lost:
         print(f"{paper}: --changes-others: overrode {len(lost)} sentence(s) by others")
-    msg = f"{out('log', '-1', '--format=%s', head, root=root)}\n\n{TRAILER}: {head}\n"
+    msg = f"Update the manuscript\n\n{TRAILER}: {head}\n"      # Overleaf's history shows this: the paper only
     commit = out("commit-tree", tree, "-p", tip, "-m", msg, root=root)
     git("push", "-q", rem, f"{commit}:refs/heads/main", root=root)
     git("fetch", "-q", rem, root=root)
@@ -405,11 +422,13 @@ def pull(paper, rem=None, root=ROOT, accept=False):
         feedback.write(paper, rem, root)
         print(f"{paper}: nothing new on {rem}")
         return 0
-    if plain_tree(made, paper, root) != out("rev-parse", f"{pushed}^{{tree}}", root=root):
+    was = out("rev-parse", f"{pushed}^{{tree}}", root=root)
+    kept = next((c for c in (False, True) if plain_tree(made, paper, root, c) == was), None)
+    if kept is None:
         raise SystemExit(f"{rem}'s commit {pushed[:7]} is not the plain paper of {made[:7]}; pull by hand")
-    mk = markup_at(made, paper, root)
+    mk = markup_at(made, paper, root, kept)
     base, theirs = files(pushed, root), files(tip, root)
-    plan, lost, gone, conflicts = {}, [], [], []
+    plan, lost, gone, conflicts, notes = {}, [], [], [], []
     for path in sorted(set(base) | set(theirs)):
         b, t = base.get(path), theirs.get(path)
         if b == t:
@@ -427,6 +446,9 @@ def pull(paper, rem=None, root=ROOT, accept=False):
         if path.endswith(".tex") and marked is not None:
             plain, spans = mk.flatten(marked.decode())
             text, l, g = unflatten(plain, spans, new.decode())
+            # a comment an Overleaf edit ran over goes with the edit; it never holds the pull back
+            notes += [f"{P(paper)}/{path}:{n}" for what, n in l if what == COMMENT]
+            l, g = [x for x in l if x[0] != COMMENT], [x for x in g if x != COMMENT]
             lines = new.decode().splitlines()
             lost += [f"{P(paper)}/{path}:{n}  {what} -> Overleaf reads: {lines[n - 1].strip() if n <= len(lines) else ''}"
                      for what, n in l]
@@ -464,6 +486,8 @@ def pull(paper, rem=None, root=ROOT, accept=False):
     from studykit import feedback
     feedback.write(paper, rem, root)
     log_file = feedback.FILE.format(paper=paper)
+    for x in notes:
+        print(f"note: a comment was dropped where Overleaf's edit replaced the text beside it: {x}")
     for x in gone:
         print(f"note: deleted in Overleaf with the passage around it: {x}")
     for x in lost:

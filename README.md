@@ -21,7 +21,8 @@ repositories and the thesis hold the same rules and checks:
 - **sources** (`studykit.sources`): every `\fact` from a facts function, every
   `\claim` against the paperstore's annotations;
 - **Overleaf sync** (`studykit.overleaf`): the paper goes to Overleaf without
-  its markup and comes back with it;
+  its markup and comes back with it. Overleaf gets the paper alone: no comments (they stay in the repository
+  and return on `pull`), no generator headers, and a history that reads "Update the manuscript";
 - **edits by others** (`studykit.edits`): `pull` ends by writing `report/edits-<paper>.json`, which
   lists the sentences that an author who is not the repository's own added or changed on Overleaf (one
   entry per sentence, the latest such author), and whether each still stands word for word in the paper
