@@ -51,7 +51,8 @@ plan/overview.toml:
     type = "picture"                   # file, caption, alt; half = true, width = 460, produced_by = "x.py"
     type = "fold"                      # summary; body = the nested elements ([[section.body.body]])
     type = "compare"                   # series = [ours, theirs], items = [{ label, value, against, target?,
-                                       #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher"
+                                       #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher". Each
+                                       #   row is one quantity, on its own scale; its values share one unit
     type = "flow"                      # steps = [{ text, images = [{ file, alt, label, produced_by }] }]; the
                                        #   first is the input, the last the output, the tool numbers the others.
                                        #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
@@ -315,7 +316,7 @@ class CompareRow:
 
 @dataclass(frozen=True)
 class Compare:
-    """Our value beside another's, row by row."""
+    """Our value beside another's, row by row, each row on its own scale."""
     title: str
     series: tuple[str, str]
     colours: tuple[Colour, Colour]
@@ -1011,13 +1012,11 @@ class Reader:
             if len(units) > 1:
                 raise OverviewError(f"row {bare(label)!r} holds values of different units: {', '.join(units)}")
             found.append((label, next(iter(units), ""), given))
-        if len(units := dict.fromkeys(u for _, u, _ in found if u)) > 1:
-            raise OverviewError(f"one scale cannot hold different units: {', '.join(units)}")
-        scale = max((q[0] for _, _, given in found for q in given if q), default=0.0)
         rows = []
         for label, unit, given in found:
             if given[0] is None or given[1] is None:
                 continue                              # the missing entry is already a problem
+            scale = max(q[0] for q in given if q)             # a row is one quantity, with its own scale
             bars = [None if q is None else Bar(cite_mark(q[2], q[3]), Percent(100 * q[0] / scale if scale else 0.0))
                     for q in given]
             rows.append(CompareRow(label, unit, *bars))

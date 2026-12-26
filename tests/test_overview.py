@@ -1720,7 +1720,6 @@ def test_compare_states_the_unit_once_in_the_row(tmp_path):
     ('value = "a"', 'value = "day"', "not a number"),
     ('value = "a"', 'value = "low"', "from zero up"),
     ('value = "a", against = "b"', 'value = "mm", against = "cm"', "different units"),
-    ('target = "c" }', 'target = "c", unit = "cm" }, { label = "Dose", value = "mm", against = "b" }', "different units"),
     ('better = "lower"', 'better = "less"', "lower or higher"),
     ('series = ["ours", "theirs"]', 'series = ["ours"]', "two names"),
     ('label = "Edge"', 'label = "Edge of 2 mm"', "typed number"),
@@ -1747,3 +1746,21 @@ def test_compare_values_are_in_the_hash(tmp_path):
     plan = repo / "plan/overview.toml"
     plan.write_text(sub('b = { cite = "x", value = "4" }', 'b = { cite = "x", value = "8" }', plan.read_text()))
     assert "section dose: its text or values changed" in run(repo, "check").stdout
+
+
+def test_compare_scales_each_row_by_itself(tmp_path):
+    element = sub('target = "c" }', 'target = "c" }, { label = "Dose", value = "mm", against = "b" }', COMPARE)
+    page = built(compared(tmp_path, element))
+    assert widths(page) == ["25.0", "100.0", "75.0", "100.0"]          # 1, 4 of 4; 3 mm, 4 of 4
+    assert page.count("(mm)") == 1
+
+
+def test_compare_rows_may_hold_different_units(tmp_path):
+    element = sub('target = "c" }', 'target = "c", unit = "cm" }, { label = "Dose", value = "mm", against = "b" }', COMPARE)
+    page = built(compared(tmp_path, element))
+    assert "(cm)" in page and "(mm)" in page
+
+
+def test_a_half_picture_caption_is_escaped(tmp_path):
+    element = ('[[section.body]]\ntype = "picture"\nfile = "f.svg"\nhalf = true\ncaption = "<cap>"\nalt = "x"\n')
+    assert "<b>&lt;cap&gt;</b>" in built(project(tmp_path, body(element), {"f.svg": "<svg/>"}))
