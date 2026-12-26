@@ -2,6 +2,7 @@
 Every expected value is written by hand; hashes are recomputed here from their documented definition."""
 import base64
 import hashlib
+import html
 import json
 import os
 import subprocess
@@ -916,8 +917,7 @@ def test_r4_a_paper_repository_takes_no_cite(tmp_path):
     assert "entry many:" in line and "takes no cite" in line
 
 
-@pytest.mark.parametrize("style,said", [("", "6 Dec 2026"), (', style = "day-month"', "6 Dec"),
-                                        (', style = "day"', "6")])
+@pytest.mark.parametrize("style,said", [("", "6 Dec 2026"), (', style = "day-month"', "6 Dec")])
 def test_r4_a_date_entry(tmp_path, style, said):
     repo = project(tmp_path, sub(OLD, f'old = {{ date = "2026-12-06"{style} }}'))
     assert f"A study reports {said} percent." in built(repo)
@@ -1136,7 +1136,7 @@ def quoting(tmp_path: Path, text: str) -> Path:
     return project(tmp_path, toml, claude=QUOTED)
 
 
-@pytest.mark.parametrize("text", ["7.3 %", "7.3", "10.8 mm", "10.8", "5%"])
+@pytest.mark.parametrize("text", ["7.3 %", "10.8 mm", "5%"])
 def test_v2_a_number_quoted_from_the_objective(tmp_path, text):
     repo = quoting(tmp_path, text)
     assert f"A study reports {text} percent." in built(repo)
@@ -1145,7 +1145,7 @@ def test_v2_a_number_quoted_from_the_objective(tmp_path, text):
     assert "typed by hand: 0" in run(repo, "check").stdout
 
 
-@pytest.mark.parametrize("text", ["0.8 mm", "0.8", "7.4 %", "3 %", "12", "5", "10", "7", "8 mm"])
+@pytest.mark.parametrize("text", ["0.8 mm", "0.8", "7.3", "10.8", "7.4 %", "3 %", "12", "5", "10", "7", "8 mm"])
 def test_v2_a_number_not_in_the_objective_is_refused(tmp_path, text):
     lines = refused(quoting(tmp_path, text))
     assert any("entry old:" in l and "Objective" in l for l in lines), lines
@@ -1239,7 +1239,7 @@ def test_v6_every_value_states_its_kind(tmp_path):
                'row = { file = "results/a.csv", tag = "x", column = "edge", format = ".1f" }\n'
                'day = { date = "2026-12-26" }', PAPER_TOML)
     toml = sub('tag = "x", column', 'where = { case = "dev" }, column', toml)
-    toml = sub('text = "Ions: {many}."', 'text = "Ions: {many}, {row}, {day}."', toml)
+    toml = sub('text = "Ions: {many}."', 'text = "Ions: {many}, then {row} on {day} here."', toml)
     repo = project(tmp_path, toml, files={"kit.toml": KIT, "facts_mod.py": FACTS}, claude=QUOTED)
     built(repo)
     lines = (repo / "plan/overview.sources.md").read_text().splitlines()
@@ -1256,3 +1256,177 @@ def test_v6_a_cited_value_is_said_to_be_typed(tmp_path):
     assert "- `old` = 1.7; cited (typed by hand); Author et al. 2022" in lines
     assert "| old | 1.7 | cited (typed by hand) | Author et al. 2022 |" in lines
     assert any(l.startswith("- `edge` = 0.21; result-file row; ") for l in lines)
+
+
+# === the owner's second review ===================================================================
+
+# 1: home, mount and user directories are caught anywhere outside a URL
+
+@pytest.mark.parametrize("before", ["\u201c", "</", "//", "\u2014", "@", "+", "!", "\u2018", "x", "."])
+@pytest.mark.parametrize("top", ["ho" "me", "mn" "t", "Us" "ers"])
+def test_w1_a_home_path_is_caught_after_anything(tmp_path, before, top):
+    lines = refused(project(tmp_path, sub("Find the dose.", f"Find the dose {before}/{top}/bob/x now.")))
+    assert any(l.startswith("section aim: ") and "forbidden" in l for l in lines), lines
+
+
+def test_w1_in_alt_text_and_inside_an_svg(tmp_path):
+    path = "\u201c/ho" "me/bob/x\u201d"
+    (line,) = refused(look(tmp_path, sub('"a head slice"', f'"see {path}"', PICTURE)))
+    assert "forbidden" in line
+    svg = f"<svg><!-- {path} --></svg>".encode()
+    repo = tmp_path / "p"
+    (repo / "figures/b.svg").write_bytes(svg)
+    git(repo, "add", "-A")
+    (repo / "plan/overview.toml").write_text(LOOK + sub("a.png", "b.svg", PICTURE))
+    (line,) = refused(repo)
+    assert "forbidden" in line and "figures/b.svg" in line
+
+
+def test_w1_a_web_address_may_hold_these_names(tmp_path):
+    said = "See https://example.org/ho" "me/page and http://example.org/a/Us" "ers/x."
+    assert said in built(project(tmp_path, sub("Find the dose.", said)))
+
+
+# 2: a date cannot make a number
+
+RANGE = ('old = { range = ["a", "b"] }\na = { date = "%s" }\nb = { date = "%s" }')
+
+
+def test_w2_there_is_no_day_style(tmp_path):
+    lines = refused(project(tmp_path, sub(OLD, 'old = { date = "2026-01-07", style = "day" }')))
+    assert any("entry old:" in l and "style" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("a,b,said", [("2026-12-22", "2026-12-26", "22 to 26 Dec 2026"),
+                                      ("2026-11-27", "2026-12-03", "27 Nov to 3 Dec 2026"),
+                                      ("2025-12-27", "2026-01-03", "27 Dec 2025 to 3 Jan 2026")])
+def test_w2_a_range_is_built_from_two_date_entries(tmp_path, a, b, said):
+    repo = project(tmp_path, sub(OLD, RANGE % (a, b)))
+    assert f"A study reports {said} percent." in built(repo)
+    assert f"- `old` = {said}; date; date range {a} to {b}" in (repo / "plan/overview.sources.md").read_text()
+
+
+@pytest.mark.parametrize("entry", ['range = ["a", "a2"]', 'range = ["b", "a"]', 'range = ["a"]', 'range = ["a", "edge"]',
+                                   'range = ["a", "old"]'])
+def test_w2_a_bad_range_is_refused(tmp_path, entry):
+    values = f'old = {{ {entry} }}\na = {{ date = "2026-12-01" }}\nb = {{ date = "2026-12-02" }}'
+    lines = refused(project(tmp_path, sub(OLD, values)))
+    assert any("entry old:" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("text", ["{day}.{n}", "{n}.{day}", "{day},{n}", "{n},{day}", "{day}{n}", "{n}{day}", "{day}.",
+                                  "{day}**.**{n}", "{n}.**{day}**"])
+def test_w2_a_date_beside_a_point_or_digit_is_refused(tmp_path, text):
+    values = OLD + '\nday = { date = "2026-01-07", style = "day-month" }\nn = { cite = "x", value = "21" }'
+    toml = sub("Find the dose.", f"Error {text} now.", sub(OLD, values))
+    lines = refused(project(tmp_path, toml))
+    assert any(l.startswith("section aim: ") and "date" in l for l in lines), lines
+
+
+def test_w2_a_date_among_words_is_accepted(tmp_path):
+    values = OLD + '\nday = { date = "2026-01-07" }'
+    page = built(project(tmp_path, sub("Find the dose.", "As of {day}; seen ({day}) here.", sub(OLD, values))))
+    assert "As of 7 Jan 2026; seen (7 Jan 2026) here." in page
+
+
+# 3: the quote is the whole quantity
+
+SECTION = ("Constraints: 7.3 % sens, 10.8 mm, speed 7 m/s, 60 Gy/min, C-12, range 3\u20135 mm, 3 \u00d7 10^4 ions, 1/20 of x, "
+           "at 14:30, on 2026-11-26, 10 000 runs, v11.5, ~8 mm, <9 mm, 16 beams, 25 cm.\n- 40 % of dose\nDone: never.")
+
+
+def objective(tmp_path: Path, text: str) -> Path:
+    toml = sub(OLD, f'old = {{ objective = "{text}" }}')
+    return project(tmp_path, toml, claude=CLAUDE.replace("Done: never.", SECTION))
+
+
+@pytest.mark.parametrize("text", ["7 m", "60 Gy", "10", "000", "000 runs", "3", "5 mm", "20", "1", "14", "30", "2026", "11",
+                                  "26", "9 mm", "8 mm", "7.3", "4", "12", "25"])
+def test_w3_a_fragment_is_refused(tmp_path, text):
+    lines = refused(objective(tmp_path, text))
+    assert any("entry old:" in l and "Objective" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("text", ["7.3 %", "10.8 mm", "~8 mm", "<9 mm", "16 beams", "25 cm", "40 %"])
+def test_w3_a_whole_quantity_is_quoted(tmp_path, text):
+    assert html.escape(text) in built(objective(tmp_path, text))
+
+
+# 4: an uncommitted or outside Objective
+
+def test_w4_an_uncommitted_objective_is_flagged_where_quoted(tmp_path):
+    repo = objective(tmp_path, "10.8 mm")
+    assert "uncommitted" not in built(repo)
+    f = repo / "CLAUDE.md"
+    f.write_text(f.read_text().replace("Done: never.\n", "Done: not yet.\n"))
+    page = built(repo)
+    assert page.count("(uncommitted changes)") == 1
+    assert page.index("The aim") < page.index("(uncommitted changes)") < page.index("Far edge")
+
+
+@pytest.mark.parametrize("how", ["dotdot", "absolute", "link"])
+def test_w4_an_objective_outside_the_project_is_refused(tmp_path, how):
+    (tmp_path / "o.md").write_text(CLAUDE)
+    repo = project(tmp_path)
+    if how == "link":
+        os.symlink(tmp_path / "o.md", repo / "o.md")
+    name = {"dotdot": "../o.md", "absolute": str(tmp_path / "o.md"), "link": "o.md"}[how]
+    r = run(repo, "check", "--claude", name)
+    assert r.returncode == 1 and "inside the project" in r.stderr, r.stdout + r.stderr
+
+
+# 5: accepted terms are shown
+
+def test_w5_every_accepted_term_is_listed(tmp_path):
+    top = sub('title = "Edge study"', 'title = "Edge study"\nterms = ["3D", "Error-21"]')
+    repo = project(tmp_path, sub("Find the dose.", "Find the 3D dose.", top))
+    for command in ("check", "build"):
+        out = run(repo, command).stdout.splitlines()
+        assert "  term: 3D" in out and "  term: Error-21" in out
+    sources = (repo / "plan/overview.sources.md").read_text()
+    typed = sources[sources.index("## Typed by hand"):sources.index("## From the Objective")]
+    assert "- term `3D`" in typed and "- term `Error-21`" in typed
+
+
+# 6: a cited value is shown as typed
+
+@pytest.mark.parametrize("new,old", [('pet = { cite = "x", value = "0.2" }', 'pet = { file = "results/bar.csv", where = { arm = "pet" }, column = "edge", format = ".2f" }')])
+def test_w6_a_cited_value_takes_no_format(tmp_path, new, old):
+    lines = refused(look(tmp_path, BARS, sub(old, new, LOOK)))
+    assert any("entry pet" in l and "shown as typed" in l for l in lines), lines
+    repo = tmp_path / "p"
+    (repo / "plan/overview.toml").write_text(sub(old, new, LOOK) + sub('format = ".1f"\n', "", BARS))
+    assert '<span title="x">0.2</span> mm' in built(repo)
+
+
+def test_w6_nor_does_a_quoted_one(tmp_path):
+    top = sub('pet = { file = "results/bar.csv", where = { arm = "pet" }, column = "edge", format = ".2f" }',
+              'pet = { objective = "1" }', LOOK)
+    repo = look(tmp_path, BARS, top)
+    (repo / "CLAUDE.md").write_text(CLAUDE.replace("Done: never.", "Done: 1 day."))
+    (repo / "plan/overview.toml").write_text(sub('"1" }', '"1 day" }', top) + BARS)
+    lines = refused(repo)
+    assert any("entry pet" in l for l in lines), lines
+
+
+# 7: control characters in any value
+
+@pytest.mark.parametrize("fact", ['"\\x05<b>x"', '"\\x02a\\x04 onx=\\"\\x03"', '"\\x02 1\\x03"'])
+def test_w7_a_fact_with_control_characters_is_refused(tmp_path, fact):
+    lines = refused(paper(tmp_path, facts=FACTS.replace('r"$0.21$"', fact)))
+    assert any("entry edge:" in l and "control character" in l for l in lines), lines
+
+
+def test_w7_a_cell_with_control_characters_is_refused(tmp_path):
+    toml = sub(', format = ".2f"', ", text = true")
+    repo = project(tmp_path, toml, files={"results/a.csv": "case,edge\ndev,\x05<b>x\n"})
+    lines = refused(repo)
+    assert any("entry edge:" in l and "control character" in l for l in lines), lines
+
+
+# smaller: a cited number is written plainly
+
+@pytest.mark.parametrize("value", ["3 to", "1,23", "1,5", "\u0663 mm", "3 of"])
+def test_w8_a_cite_is_one_plain_number(tmp_path, value):
+    lines = refused(project(tmp_path, sub('value = "1.7"', f'value = "{value}"')))
+    assert any("entry old:" in l and "one number" in l for l in lines), lines

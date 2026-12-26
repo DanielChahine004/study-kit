@@ -4,7 +4,7 @@ import html
 import re
 
 from studykit.overview import (Bars, Block, CITED, END_SUP, SUP, Flow, Fold, Form, Image, Model, Picture, Section, Style,
-                               Table, Text, Value, bare)
+                               Table, Text, UNCOMMITTED, Value, bare)
 
 
 # The approved page shell.
@@ -142,6 +142,8 @@ def render_section(s: Section, number: int | None) -> str:
     """One section as a card, a fold or the callout, with its date line and marker."""
     mark = f'<span class="check">check the wording: {html.escape(", ".join(s.marks))}</span>' if s.marks else ""
     dated = f"results saved {s.date}" if s.date else ""
+    if s.objective_uncommitted and UNCOMMITTED not in s.date:
+        dated = f"{dated} {UNCOMMITTED}".strip()
     line = "; ".join(x for x in (rich(s.note), html.escape(dated)) if x)
     line = f'<p class="d">{line[0].upper() + line[1:]}</p>' if line else ""
     body = render_blocks(s.body)
@@ -177,10 +179,10 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def typed_lines(typed: tuple[Value, ...]) -> list[str]:
+def typed_lines(typed: tuple[Value, ...], terms: tuple[str, ...]) -> list[str]:
     """What `check` and `build` print about the values typed by hand."""
-    return [f"typed by hand: {len(typed)}"] + [f"  {v.name} = {one_line(bare(v.text))} ({one_line(v.origin)})"
-                                               for v in typed]
+    values = [f"  {v.name} = {one_line(bare(v.text))} ({one_line(v.origin)})" for v in typed]
+    return [f"typed by hand: {len(typed)}"] + values + [f"  term: {t}" for t in terms]
 
 
 # what sources.md calls each kind of value, so that a development result is not read as a number a paper prints
@@ -194,6 +196,7 @@ def render_sources(model: Model) -> str:
     out = [f"# Sources of the overview: {model.title}", "", f"## Typed by hand: {len(model.typed)}", "",
            "| name | value | kind | cite |", "|---|---|---|---|"]
     out += [f"| {v.name} | {cell(v.text)} | {KINDS[v.form]} | {cell(v.origin)} |" for v in model.typed] + [""]
+    out += [f"- term `{t}`" for t in model.terms] + ([""] if model.terms else [])
     out += [f"## From the Objective: {len(model.quoted)}", ""] + [f"- `{v.name}` = {v.text}" for v in model.quoted] + [""]
     for s in model.sections:
         out += [f"## {s.id}: {bare(s.title)}", ""]
