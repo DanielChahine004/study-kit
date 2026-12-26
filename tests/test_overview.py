@@ -1859,8 +1859,8 @@ def test_grid_escapes_every_string():
     from studykit.overview import Cell, Grid
     from studykit.overview_page import render_grid
     out = render_grid(Grid("<ttl>", "<unit>", "<alt>", "<across>", "<down>", "sequential", "<low>", "<high>",
-                           ((Cell(0.0, "<cell>"),),)))
-    for word in ("ttl", "unit", "alt", "across", "down", "low", "high", "cell"):
+                           ((Cell(0.0, "<cell>"),),), ("<x0>", "<x1>"), ("<y0>", "<y1>")))
+    for word in ("ttl", "unit", "alt", "across", "down", "low", "high", "cell", "x0", "x1", "y0", "y1"):
         assert f"&lt;{word}&gt;" in out and f"<{word}>" not in out, word
 
 
@@ -1934,3 +1934,37 @@ def test_compare_two_blocks_with_the_same_series_print_one_legend(tmp_path):
 def test_compare_blocks_with_other_series_keep_their_legends(tmp_path):
     other = sub('["ours", "theirs"]', '["ours", "plan"]', ONE_ROW)
     assert built(compared(tmp_path, ONE_ROW + "\n" + other)).count('<div class="key">') == 2
+
+
+# --- build 8: grid axes ---------------------------------------------------------------------------------
+
+ROWFILE = 'scale = "sequential"\nrow = "r"\ncolumn = "c"\nvalue = "v"\ncells = true\nxlabel = "across"\nylabel = "down"\n'
+
+
+def csv_map(tmp_path: Path, data: str) -> Path:
+    return mapped(tmp_path, grid(ROWFILE, "results/m.csv"), "r,c,v\n" + data, "results/m.csv")
+
+
+def test_grid_sorts_numeric_keys_and_prints_both_axes_ends(tmp_path):
+    page = built(csv_map(tmp_path, "10,30,1\n10,10,2\n10,20,3\n5,30,4\n5,20,6\n5,10,5\n"))
+    assert re.findall(r">(\d)</text>", page) == ["5", "6", "4", "2", "3", "1"]        # rows 5, 10; columns 10, 20, 30
+    assert "down <span>5 &#8211; 10</span> &#8595;" in page and "across <span>10 &#8211; 30</span> &#8594;" in page
+
+
+def test_grid_keeps_text_keys_in_file_order_and_escapes_the_ends(tmp_path):
+    page = built(csv_map(tmp_path, "zed,<p>,1\nzed,q,2\nant,<p>,3\nant,q,4\n"))
+    assert re.findall(r">(\d)</text>", page) == ["1", "2", "3", "4"]
+    assert "zed &#8211; ant" in page and "&lt;p&gt; &#8211; q" in page
+
+
+@pytest.mark.parametrize("data, said", [("1,p,1\ntop,p,2\n", "all numbers or all text"),
+                                        ("1,p,1\n1.0,p,2\n", "twice")])
+def test_grid_key_refusals(tmp_path, data, said):
+    lines = refused(csv_map(tmp_path, data))
+    assert any(said in l for l in lines), lines
+
+
+@pytest.mark.parametrize("data", ["[[0.0, 0.0]]", "[[0.01, -0.02]]"])
+def test_grid_legend_has_no_negative_zero(tmp_path, data):
+    page = built(mapped(tmp_path, grid('scale = "diverging"\nformat = ".1f"\n'), data))
+    assert "<span>-0.0</span>" not in page and "<span>0.0</span>" in page

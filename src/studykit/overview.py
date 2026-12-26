@@ -58,7 +58,9 @@ plan/overview.toml:
     type = "grid"                      # a map: file, scale = "sequential"|"diverging" (centred on zero), alt;
                                        #   a JSON 2-D array (at key = "a.b"), or row, column, value columns of a
                                        #   row file (rows = the JSON list's key); title, unit, xlabel, ylabel,
-                                       #   format, cells = true (prints up to 100 values); at most 4,096 cells
+                                       #   format, cells = true (prints up to 100 values); at most 4,096 cells. A row
+                                       #   file's numeric keys are sorted, text keys keep file order; each axis
+                                       #   prints its first and last key
     type = "flow"                      # steps = [{ text, images = [{ file, alt, label, produced_by }] }]; the
                                        #   first is the input, the last the output, the tool numbers the others.
                                        #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
@@ -196,6 +198,7 @@ ABSOLUTE = (
     r"\bfile:/",
 )
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+NUMBER = re.compile(r"\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 FORMAT = re.compile(r"[+\- ]?[,_]?(\.\d+)?[dfFeEgG%]?")     # no fill, width or zeros: they would type digits
 COLOUR = re.compile(r"#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?|[a-z]+")
@@ -359,6 +362,8 @@ class Grid:
     low: str                         # the values at the two ends of the colour scale
     high: str
     cells: tuple[tuple[Cell, ...], ...]
+    across: tuple[str, ...] = ()     # the first and last column key and row key; () for a plain 2-D array
+    down: tuple[str, ...] = ()
 
 
 Block = Text | Bars | Table | Picture | Fold | Flow | Compare | Grid
@@ -616,6 +621,23 @@ def check_format(spec: str) -> None:
     """Refuse a format spec that could put digits of its own on the page."""
     if not FORMAT.fullmatch(spec):
         raise OverviewError(f"format {spec!r}: only a sign, a thousands separator, a precision and a type")
+
+
+def unsigned_zero(text: str) -> str:
+    """`text` without the minus sign of a number that rounds to zero."""
+    return re.sub(r"^-(?=0(?:\.0*)?%?$)", "", text)
+
+
+def key_order(keys: list[str], what: str) -> list[str]:
+    """A grid's row or column keys: numbers in ascending order, text as first seen; a mixture is refused."""
+    numbers = [bool(NUMBER.fullmatch(k)) for k in keys]
+    if not any(numbers):
+        return keys
+    if not all(numbers):
+        raise OverviewError(f"{what} keys must be all numbers or all text: {', '.join(map(repr, keys[:6]))}")
+    if len({float(k) for k in keys}) != len(keys):
+        raise OverviewError(f"{what} keys name one number twice: {', '.join(map(repr, keys[:6]))}")
+    return sorted(keys, key=float)
 
 
 def shown(value: object, spec: str | None) -> str:
@@ -1077,8 +1099,8 @@ class Reader:
 
     # --- grid
 
-    def matrix(self, data: dict) -> list[list[float]]:
-        """The grid's numbers, row by row, from one tracked result file."""
+    def matrix(self, data: dict) -> tuple[list[list[float]], tuple[str, ...], tuple[str, ...]]:
+        """The grid's numbers, row by row, from one tracked result file, with its row and column keys."""
         rel = data["file"]
         path = project_file(self.root, rel, "result file")
         by_name = [k for k in ("row", "column", "value") if k in data]
@@ -1098,6 +1120,7 @@ class Reader:
             if len({len(r) for r in found}) != 1:
                 raise OverviewError(f"{rel}: ragged rows, of {sorted({len(r) for r in found})} cells")
             cells = [[(v, False) for v in r] for r in found]
+            down, across = [], []
         else:
             if len(by_name) != 3 or "key" in data:
                 missing = [k for k in ("row", "column", "value") if k not in data]
@@ -1115,9 +1138,12 @@ class Reader:
                 if where in at:
                     raise OverviewError(f"{rel} gives row {where[0]!r}, column {where[1]!r} twice")
                 at[where] = got[2][1]
-            down, across = dict.fromkeys(r for r, _ in at), dict.fromkeys(c for _, c in at)
+            down, across = list(dict.fromkeys(r for r, _ in at)), list(dict.fromkeys(c for _, c in at))
             if not at or len(at) != len(down) * len(across):
                 raise OverviewError(f"{rel}: ragged, {len(at)} values for {len(down)} rows by {len(across)} columns")
+            down, across = key_order(down, "row"), key_order(across, "column")
+            if any(CONTROL.search(k) for k in (*down, *across)):
+                raise OverviewError(f"{rel}: a key holds a control character")
             cells = [[(at[r, c], text_file) for c in across] for r in down]
         if (size := len(cells) * len(cells[0])) > MAP_CELLS:
             raise OverviewError(f"{rel}: {size} cells, more than {MAP_CELLS}")
@@ -1132,7 +1158,8 @@ class Reader:
                 raise OverviewError(f"{rel}: cell {value!r} is not a number")
             return value
 
-        return [[number(v, text) for v, text in r] for r in cells]
+        ends = lambda keys: (keys[0], keys[-1]) if keys else ()
+        return [[number(v, text) for v, text in r] for r in cells], ends(down), ends(across)
 
     def grid(self, data: dict) -> Grid:
         table(data, "grid", {"type": str, "file": str, "scale": str, "alt": str},
@@ -1143,7 +1170,8 @@ class Reader:
             raise OverviewError(f"scale {scale!r} is not sequential or diverging")
         if spec is not None:
             check_format(spec)
-        matrix = self.matrix(data)
+        matrix, down, across = self.matrix(data)
+        self.texts += [*down, *across]
         flat = [v for r in matrix for v in r]
         if printed and len(flat) > PRINTED_CELLS:
             raise OverviewError(f"cells = true with {len(flat)} cells, more than {PRINTED_CELLS}")
@@ -1153,14 +1181,15 @@ class Reader:
         else:
             low, high = min(flat), max(flat)
         place = lambda v: (v - low) / (high - low) if high > low else (0.5 if scale == "diverging" else 0.0)
-        cells = tuple(tuple(Cell(place(v), re.sub(r"^-(?=0(?:\.0*)?%?$)", "", shown(v, spec)) if printed else "") for v in r) for r in matrix)
+        cells = tuple(tuple(Cell(place(v), unsigned_zero(shown(v, spec)) if printed else "") for v in r) for r in matrix)
         alt = self.required(data["alt"], "alt")
-        self.cited.add((f"grid {rel}", digest(json.dumps(matrix))))
+        self.cited.add((f"grid {rel}", digest(json.dumps([matrix, down, across]))))
         self.files.append(RelPath(rel))
         self.pictures.append(f"grid drawn from `{rel}`")
         words = [self.prose(data.get(k, "")) for k in ("title", "unit")]
         axes = [self.prose(data.get(k, "")) for k in ("xlabel", "ylabel")]
-        return Grid(words[0], words[1], bare(alt), *axes, scale, shown(low, spec), shown(high, spec), cells)
+        return Grid(words[0], words[1], bare(alt), *axes, scale, unsigned_zero(shown(low, spec)),
+                    unsigned_zero(shown(high, spec)), cells, across, down)
 
     # --- elements
 

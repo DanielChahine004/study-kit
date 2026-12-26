@@ -186,7 +186,11 @@ def render_grid(g: Grid) -> str:
     unit = f" <span>{rich(g.unit)}</span>" if g.unit else ""
     legend = (f'<div class="lg"><span>{esc(g.low)}</span> <i style="background:linear-gradient(90deg,{",".join(palette)})">'
               f'</i> <span>{esc(g.high)}</span>{unit}</div>')
-    axes = [f"{rich(label)} {arrow}" for label, arrow in ((g.ylabel, "&#8595;"), (g.xlabel, "&#8594;")) if label]
+    axes = []
+    for label, ends, arrow in ((g.ylabel, g.down, "&#8595;"), (g.xlabel, g.across, "&#8594;")):
+        said = f"<span>{' &#8211; '.join(map(esc, ends))}</span>" if ends else ""
+        if label or said:
+            axes.append(" ".join(x for x in (rich(label), said, arrow) if x))
     axes = f'<div class="ax">{" &#183; ".join(axes)}</div>' if axes else ""
     return f'<div class="m">{title}{axes}{drawing}{legend}</div>'
 
