@@ -4,8 +4,8 @@ import html
 import re
 from html.parser import HTMLParser
 
-from studykit.overview import (Bars, Block, CITED, END_SUP, SUP, WORD, Flow, Fold, Form, Image, Model, Picture, Section,
-                               Style, Table, Text, UNCOMMITTED, Value, bare)
+from studykit.overview import (Bar, Bars, Block, CITED, Compare, END_SUP, SUP, WORD, Flow, Fold, Form, Image, Model,
+                               Picture, Section, Style, Table, Text, UNCOMMITTED, Value, bare)
 
 
 # The approved page shell.
@@ -20,6 +20,11 @@ h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:
 .g.hd{margin-top:8px;font-weight:700;line-height:1.25}.c{display:grid;grid-template-columns:1fr 44px;gap:4px;align-items:center}
 .t{display:block;height:10px}.t i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0}.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .sub{font-size:12px;color:#444;margin:4px 0 1px}
+.key{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.key i{display:inline-block;width:10px;height:10px;margin-right:4px}
+.cr{display:grid;grid-template-columns:96px 1fr;gap:6px;align-items:center;font-size:12.5px;margin:6px 0}.cb{position:relative}
+.cv{display:grid;grid-template-columns:1fr 62px;gap:6px;align-items:center;margin:1px 0}
+.tk{position:absolute;left:0;right:68px;top:0;bottom:0}.tk i{position:absolute;top:0;bottom:0;border-left:2px solid #1b1b1b}
+.tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.tl.lower{text-align:left}
 img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
 .pair img{width:100%;max-width:146px}
 summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
@@ -99,6 +104,26 @@ def render_bars(b: Bars) -> str:
     return out
 
 
+def render_compare(c: Compare) -> str:
+    def bar(b: Bar, colour: str) -> str:
+        return (f'<div class="cv"><span class="t"><i style="width:{b.percent:.1f}%;background:{colour}"></i></span> '
+                f'<span class="v">{esc(b.shown)}</span></div>')
+
+    title = f"<h4>{rich(c.title)}</h4>" if c.title else ""
+    key = "".join(f'<span><i style="background:{colour}"></i>{rich(name)}</span> ' for name, colour in zip(c.series, c.colours))
+    rows = ""
+    for r in c.rows:
+        unit = f" <span>({esc(r.unit)})</span>" if r.unit else ""
+        tick = target = ""
+        if r.target is not None:
+            tick = f'<span class="tk"><i style="left:{r.target.percent:.1f}%"></i></span>'
+            end = " lower" if c.better == "lower" else ""
+            target = f'<div class="tl{end}"><span class="{TOOL}">target</span> {esc(r.target.shown)}</div>'
+        rows += (f'<div class="cr"><span class="l">{rich(r.label)}{unit}</span> <div><div class="cb">'
+                 f"{bar(r.ours, c.colours[0])}{bar(r.other, c.colours[1])}{tick}</div>{target}</div></div>")
+    return f'<div class="m">{title}<div class="key">{key}</div>{rows}</div>'
+
+
 def render_blocks(blocks: tuple[Block, ...]) -> str:
     out, pair = [], []
 
@@ -117,6 +142,8 @@ def render_blocks(blocks: tuple[Block, ...]) -> str:
                 out += [paragraph(p, b.style) for p in b.paragraphs]
             case Bars():
                 out.append(render_bars(b))
+            case Compare():
+                out.append(render_compare(b))
             case Table():
                 out.append("<table><tr>" + " ".join(f"<th>{rich(h)}</th>" for h in b.head) + "</tr>" + "".join(
                     "<tr>" + " ".join(f"<td>{rich(c)}</td>" for c in r) + "</tr>" for r in b.rows) + "</table>")

@@ -50,6 +50,8 @@ plan/overview.toml:
     type = "table"                     # head = [..], rows = [[..], ..]
     type = "picture"                   # file, caption, alt; half = true, width = 460, produced_by = "x.py"
     type = "fold"                      # summary; body = the nested elements ([[section.body.body]])
+    type = "compare"                   # series = [ours, theirs], items = [{ label, value, against, target?,
+                                       #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher"
     type = "flow"                      # steps = [{ text, images = [{ file, alt, label, produced_by }] }]; the
                                        #   first is the input, the last the output, the tool numbers the others.
                                        #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
@@ -104,7 +106,7 @@ data (in matplotlib, SVG needs metadata={"Date": None} and a fixed svg.hashsalt)
 the section's date and "(uncommitted changes)". Numbers drawn inside any picture are NOT checked.
 
 Every section that shows must hold a visual outside folds: a picture, bars with a row, or a flow that has a picture
-or is in a row. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
+or is in a row, or a compare. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
 
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
@@ -154,10 +156,12 @@ Kind = Literal["aim", "measure", "free"]
 Form = Literal["fact", "file", "cite", "date", "objective"]      # a range of dates is a "date"
 Place = Literal["left", "right", "fold", "gap"]
 Style = Literal["", "small", "sub", "heading", "rail"]
+Better = Literal["", "lower", "higher"]
 
 WORD_CAP = Words(550)                # visible words of a page; kit.toml may only lower it
 WORD = re.compile(r"\w[\w.,'-]*")      # what counts as a word
 ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
+SERIES = (Colour("#0072b2"), Colour("#999999"))      # ours and theirs, where compare names no colours
 GAP_WORDS = 40                       # a gap note shorter than this needs no visual
 DRAW_TIMEOUT = 120                   # seconds a drawing script may take
 PLAN = "plan/overview.toml"
@@ -300,7 +304,26 @@ class Flow:
     row: bool = False                # short boxes side by side (a column on a phone)
 
 
-Block = Text | Bars | Table | Picture | Fold | Flow
+@dataclass(frozen=True)
+class CompareRow:
+    label: str
+    unit: str                        # said once for the row; "" where the values have none
+    ours: Bar
+    other: Bar
+    target: Bar | None
+
+
+@dataclass(frozen=True)
+class Compare:
+    """Our value beside another's, row by row."""
+    title: str
+    series: tuple[str, str]
+    colours: tuple[Colour, Colour]
+    better: Better
+    rows: tuple[CompareRow, ...]
+
+
+Block = Text | Bars | Table | Picture | Fold | Flow | Compare
 
 
 @dataclass(frozen=True)
@@ -943,6 +966,64 @@ class Reader:
             rows.append(BarRow(self.prose(item["label"]), self.colours[item["colour"]], tuple(cells)))
         return Bars(tuple(c[0] for c in columns), grouped, data.get("head", False), tuple(rows))
 
+    # --- compare
+
+    def quantity(self, name: str) -> tuple[float, str, str, Value] | None:
+        """(number, unit, the number as shown, entry) of an entry drawn to scale."""
+        value = self.entry(name)
+        if value is None:
+            return None
+        number, unit, said = value.number, "", value.text
+        if number is None:
+            sign = re.match(rf"(?:[{BOUND}]{GAP})?", said).group()
+            found = None if value.form == "date" else ONE_NUMBER.fullmatch(said[len(sign):])
+            if not found:
+                raise OverviewError(f"entry {name} is {bare(said)!r}: not a number")
+            unit = found["unit"] or ""
+            digits = found.string[:found.start("unit")].rstrip() if unit else found.string
+            number, said = float(digits.replace(",", "").replace("\u2212", "-")), sign + digits
+        if number < 0:
+            raise OverviewError(f"entry {name} is {bare(value.text)!r}: a drawing needs a number from zero up")
+        self.cited.add((name, value.text))
+        self.texts.append(bare(value.text))
+        return number, unit, said, value
+
+    def compare(self, data: dict) -> Compare:
+        table(data, "compare", {"type": str, "series": list, "items": list},
+              {"title": str, "better": str, "colours": list})
+        better = data.get("better", "")
+        if better not in ("", "lower", "higher"):
+            raise OverviewError(f"better {better!r} is not lower or higher")
+        if len(data["series"]) != 2:
+            raise OverviewError("'series' is two names: ours, then what it is compared with")
+        keys = data.get("colours")
+        if keys is not None and (len(keys) != 2 or not all(k in self.colours for k in keys)):
+            raise OverviewError(f"'colours' is two keys of [overview] colours, not {keys!r}")
+        colours = SERIES if keys is None else tuple(self.colours[k] for k in keys)
+        if not data["items"]:
+            raise OverviewError("no items")
+        found = []
+        for item in data["items"]:
+            table(item, "item", {"label": str, "value": str, "against": str}, {"target": str, "unit": str})
+            given = [self.quantity(item[k]) if k in item else None for k in ("value", "against", "target")]
+            label, unit = self.required(item["label"], "label"), self.prose(item.get("unit", ""))
+            units = dict.fromkeys(u for u in (bare(unit), *(q[1] for q in given if q)) if u)
+            if len(units) > 1:
+                raise OverviewError(f"row {bare(label)!r} holds values of different units: {', '.join(units)}")
+            found.append((label, next(iter(units), ""), given))
+        if len(units := dict.fromkeys(u for _, u, _ in found if u)) > 1:
+            raise OverviewError(f"one scale cannot hold different units: {', '.join(units)}")
+        scale = max((q[0] for _, _, given in found for q in given if q), default=0.0)
+        rows = []
+        for label, unit, given in found:
+            if given[0] is None or given[1] is None:
+                continue                              # the missing entry is already a problem
+            bars = [None if q is None else Bar(cite_mark(q[2], q[3]), Percent(100 * q[0] / scale if scale else 0.0))
+                    for q in given]
+            rows.append(CompareRow(label, unit, *bars))
+        return Compare(self.prose(data.get("title", "")), tuple(self.required(n, "series name") for n in data["series"]),
+                       colours, better, tuple(rows))
+
     # --- elements
 
     def element(self, data: object) -> Block | None:
@@ -1007,7 +1088,9 @@ class Reader:
                         raise OverviewError("a box of a flow in a row takes one picture")
                 steps.append(Step(said, tuple(images)))
             return Flow(tuple(steps), row)
-        raise OverviewError(f"type {kind!r} is not text, bars, table, picture, fold or flow")
+        if kind == "compare":
+            return self.compare(data)
+        raise OverviewError(f"type {kind!r} is not text, bars, table, picture, fold, flow or compare")
 
     def body(self, elements: list) -> tuple[Block, ...]:
         blocks = []
@@ -1064,7 +1147,7 @@ def word_lines(words: tuple[tuple[str, int], ...], cap: Words) -> list[str]:
 def draws(block: Block) -> bool:
     """Whether an element is a visual: a picture, bars with a row, a flow with a picture or in a row."""
     match block:
-        case Picture():
+        case Picture() | Compare():
             return True
         case Bars():
             return bool(block.rows)

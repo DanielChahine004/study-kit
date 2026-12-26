@@ -5,6 +5,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -1675,3 +1676,74 @@ def test_draw_check_validates_without_running(tmp_path, old, new, said):
     lines = refused(repo)
     assert any(l.startswith("section dose: ") and said in l for l in lines), lines
     assert not (repo / "ran.txt").exists()
+
+
+# --- build 7: compare -------------------------------------------------------------------------------
+
+PAIRS = '''a = { cite = "x", value = "1" }
+b = { cite = "x", value = "4" }
+c = { cite = "x", value = "2" }
+mm = { cite = "x", value = "3 mm" }
+cm = { cite = "x", value = "5 cm" }
+low = { cite = "x", value = "-1" }
+day = { date = "2026-01-07", style = "day-month" }
+'''
+COMPARE = ('[[section.body]]\ntype = "compare"\ntitle = "Errors"\nseries = ["ours", "theirs"]\nbetter = "lower"\n'
+           'items = [{ label = "Edge", value = "a", against = "b", target = "c" }]\n')
+
+
+def compared(tmp_path: Path, element: str = COMPARE, values: str = PAIRS, claude: str = CLAUDE) -> Path:
+    return project(tmp_path, sub(OLD, OLD + "\n" + values, body(element)), claude=claude)
+
+
+def widths(page: str) -> list[str]:
+    return re.findall(r'<i style="width:([\d.]+)%', page)
+
+
+def test_compare_draws_both_on_one_scale_with_a_tick_at_the_target(tmp_path):
+    page = built(compared(tmp_path))
+    assert widths(page) == ["25.0", "100.0"]               # 1 and 4 of 4
+    assert 'style="left:50.0%"' in page                    # the target 2 of 4
+    assert '<div class="tl lower">' in page and ">1</span></span>" in page and ">4</span></span>" in page
+
+
+def test_compare_states_the_unit_once_in_the_row(tmp_path):
+    element = sub('value = "a", against = "b", target = "c"', 'value = "mm", against = "b"', COMPARE)
+    page = built(compared(tmp_path, element))
+    assert "(mm)" in page and "3 mm" not in page and page.count("mm)") == 1
+    assert widths(page) == ["75.0", "100.0"]
+
+
+@pytest.mark.parametrize("old, new, said", [
+    ('value = "a"', 'value = 1', "'value' must be a str"),
+    ('value = "a"', 'value = "1.5"', "no such entry"),
+    ('value = "a"', 'value = "day"', "not a number"),
+    ('value = "a"', 'value = "low"', "from zero up"),
+    ('value = "a", against = "b"', 'value = "mm", against = "cm"', "different units"),
+    ('target = "c" }', 'target = "c", unit = "cm" }, { label = "Dose", value = "mm", against = "b" }', "different units"),
+    ('better = "lower"', 'better = "less"', "lower or higher"),
+    ('series = ["ours", "theirs"]', 'series = ["ours"]', "two names"),
+    ('label = "Edge"', 'label = "Edge of 2 mm"', "typed number"),
+    ('items = [{ label = "Edge", value = "a", against = "b", target = "c" }]', 'items = []', "no items")])
+def test_compare_refusals(tmp_path, old, new, said):
+    lines = refused(compared(tmp_path, sub(old, new, COMPARE)))
+    assert any(l.startswith("section dose: ") and said in l for l in lines), lines
+
+
+def test_compare_escapes_every_string(tmp_path):
+    claude = sub("Done: never.", "Constraints: error < 5.\nDone: never.", CLAUDE)
+    values = 'a = { cite = "<cite>", value = "1" }\nb = { cite = "x", value = "4" }\nc = { objective = "< 5" }'
+    element = ('[[section.body]]\ntype = "compare"\ntitle = "<ttl>"\nseries = ["<ours>", "<theirs>"]\n'
+               'items = [{ label = "<label>", value = "a", against = "b", target = "c", unit = "<unit>" }]\n')
+    page = built(compared(tmp_path, element, values, claude))
+    for word in ("ttl", "ours", "theirs", "label", "cite", "unit"):
+        assert f"&lt;{word}&gt;" in page and f"<{word}>" not in page
+    assert "&lt; 5" in page and ">< 5" not in page
+
+
+def test_compare_values_are_in_the_hash(tmp_path):
+    repo = compared(tmp_path)
+    assert run(repo, "confirm", "dose").returncode == 0
+    plan = repo / "plan/overview.toml"
+    plan.write_text(sub('b = { cite = "x", value = "4" }', 'b = { cite = "x", value = "8" }', plan.read_text()))
+    assert "section dose: its text or values changed" in run(repo, "check").stdout
