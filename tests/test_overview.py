@@ -1861,3 +1861,32 @@ def test_grid_escapes_every_string():
                            ((Cell(0.0, "<cell>"),),)))
     for word in ("ttl", "unit", "alt", "across", "down", "low", "high", "cell"):
         assert f"&lt;{word}&gt;" in out and f"<{word}>" not in out, word
+
+
+# --- build 7: compare on a log axis -------------------------------------------------------------------
+
+DECADES = 'a = { cite = "<cite>", value = "1" }\nb = { cite = "x", value = "1000" }\nc = { cite = "x", value = "10" }\nz = { cite = "x", value = "0" }'
+LOG = ('[[section.body]]\ntype = "compare"\naxis = "log"\nseries = ["<ours>", "theirs"]\n'
+       'items = [{ label = "<label>", value = "a", against = "b", target = "c", unit = "<unit>" }]\n')
+
+
+def test_log_axis_places_dots_by_decade_and_escapes(tmp_path):
+    page = built(compared(tmp_path, LOG, DECADES))
+    assert re.findall(r'<circle cx="([\d.]+)"', page) == ["10.0", "290.0"]        # 1 and 1000 on 1 to 1000
+    assert '<line class="at" x1="103.3"' in page                                  # the target, one decade of three up
+    assert page.count("<text") == 4 and '>10<tspan baseline-shift="super" font-size="7">3</tspan></text>' in page
+    for word in ("ours", "label", "unit", "cite"):
+        assert f"&lt;{word}&gt;" in page and f"<{word}>" not in page, word
+    assert 'class="t"' not in page                                                # dots, no bars
+
+
+@pytest.mark.parametrize("old, new, said", [('value = "a"', 'value = "z"', "above zero"),
+                                            ('axis = "log"', 'axis = "cubic"', "linear or log")])
+def test_log_axis_refusals(tmp_path, old, new, said):
+    lines = refused(compared(tmp_path, sub(old, new, LOG), DECADES))
+    assert any(l.startswith("section dose: ") and said in l for l in lines), lines
+
+
+def test_log_axis_zero_is_fine_on_a_linear_one(tmp_path):
+    element = sub('axis = "log"\n', "", sub('value = "a"', 'value = "z"', LOG))
+    assert built(compared(tmp_path, element, DECADES))

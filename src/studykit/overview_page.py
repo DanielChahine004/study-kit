@@ -1,11 +1,12 @@
 """The overview's rendering: the approved page shell, plan/overview.sources.md and the printed typed-value list.
 studykit.overview checks the project and builds the model; this module only turns that model into text."""
 import html
+import math
 import re
 from html.parser import HTMLParser
 
-from studykit.overview import (Bar, Bars, Block, CITED, Compare, END_SUP, SUP, WORD, Flow, Fold, Form, Grid, Image,
-                               Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, Value, bare)
+from studykit.overview import (Bar, Bars, Block, CITED, Compare, CompareRow, END_SUP, SUP, WORD, Flow, Fold, Form, Grid,
+                               Image, Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, Value, bare)
 
 
 # The approved page shell.
@@ -27,6 +28,7 @@ h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:
 .tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.tl.lower{text-align:left}
 .hm{display:block;width:100%;max-height:420px;margin:4px 0}.lg{display:flex;gap:6px;align-items:center;font-size:12px}
 .lg i{display:block;flex:1;max-width:220px;height:10px}.ax{font-size:11.5px;color:#555}
+.lx{display:block;width:100%}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
 img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
 .pair img{width:100%;max-width:146px}
 summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
@@ -106,6 +108,29 @@ def render_bars(b: Bars) -> str:
     return out
 
 
+def log_axis(r: CompareRow, colours: tuple[str, str]) -> str:
+    """A row of a compare as dots on decade ticks (300 wide, 10 free at each end), its numbers under them."""
+    first, last = r.decades
+    x = lambda percent: f"{10 + 2.8 * percent:.1f}"
+    step = math.ceil((last - first) / 8)                  # at most nine labels
+    out = ['<line x1="10" y1="24" x2="290" y2="24" stroke="#999"/>']
+    for d in range(first, last + 1):
+        at = x(100 * (d - first) / (last - first))
+        out.append(f'<line x1="{at}" y1="21" x2="{at}" y2="27" stroke="#999"/>')
+        if not (d - first) % step:
+            power = str(d).replace("-", "\u2212")
+            out.append(f'<text x="{at}" y="37" font-size="10" text-anchor="middle" fill="#555">10'
+                       f'<tspan baseline-shift="super" font-size="7">{power}</tspan></text>')
+    if r.target is not None:
+        at = x(r.target.percent)
+        out.append(f'<line class="at" x1="{at}" y1="2" x2="{at}" y2="28" stroke="#1b1b1b" stroke-width="2"/>')
+    for bar, colour, y in zip((r.ours, r.other), colours, (10, 17)):
+        out.append(f'<circle cx="{x(bar.percent)}" cy="{y}" r="4" fill="{colour}"/>')
+    said = "".join(f'<span><i style="background:{colour}"></i>{esc(bar.shown)}</span> '
+                   for bar, colour in zip((r.ours, r.other), colours))
+    return f'<svg class="lx" viewBox="0 0 300 40">{"".join(out)}</svg><div class="pt">{said}</div>'
+
+
 def render_compare(c: Compare) -> str:
     def bar(b: Bar, colour: str) -> str:
         return (f'<div class="cv"><span class="t"><i style="width:{b.percent:.1f}%;background:{colour}"></i></span> '
@@ -122,7 +147,9 @@ def render_compare(c: Compare) -> str:
             end = " lower" if c.better == "lower" else ""
             target = f'<div class="tl{end}"><span class="{TOOL}">target</span> {esc(r.target.shown)}</div>'
         rows += (f'<div class="cr"><span class="l">{rich(r.label)}{unit}</span> <div><div class="cb">'
-                 f"{bar(r.ours, c.colours[0])}{bar(r.other, c.colours[1])}{tick}</div>{target}</div></div>")
+                 + (log_axis(r, c.colours) if r.decades else
+                    f"{bar(r.ours, c.colours[0])}{bar(r.other, c.colours[1])}{tick}")
+                 + f"</div>{target}</div></div>")
     return f'<div class="m">{title}<div class="key">{key}</div>{rows}</div>'
 
 

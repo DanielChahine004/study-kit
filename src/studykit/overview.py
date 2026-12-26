@@ -52,7 +52,8 @@ plan/overview.toml:
     type = "fold"                      # summary; body = the nested elements ([[section.body.body]])
     type = "compare"                   # series = [ours, theirs], items = [{ label, value, against, target?,
                                        #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher". Each
-                                       #   row is one quantity, on its own scale; its values share one unit
+                                       #   row is one quantity, on its own scale; its values share one unit.
+                                       #   axis = "log": dots on decade ticks, values above zero
     type = "grid"                      # a map: file, scale = "sequential"|"diverging" (centred on zero), alt;
                                        #   a JSON 2-D array (at key = "a.b"), or row, column, value columns of a
                                        #   row file (rows = the JSON list's key); title, unit, xlabel, ylabel,
@@ -318,6 +319,7 @@ class CompareRow:
     ours: Bar
     other: Bar
     target: Bar | None
+    decades: tuple[int, int] | None = None     # a log axis from 10^first to 10^last; None where bars are drawn
 
 
 @dataclass(frozen=True)
@@ -1017,8 +1019,10 @@ class Reader:
 
     def compare(self, data: dict) -> Compare:
         table(data, "compare", {"type": str, "series": list, "items": list},
-              {"title": str, "better": str, "colours": list})
-        better = data.get("better", "")
+              {"title": str, "better": str, "colours": list, "axis": str})
+        better, axis = data.get("better", ""), data.get("axis", "linear")
+        if axis not in ("linear", "log"):
+            raise OverviewError(f"axis {axis!r} is not linear or log")
         if better not in ("", "lower", "higher"):
             raise OverviewError(f"better {better!r} is not lower or higher")
         if len(data["series"]) != 2:
@@ -1042,10 +1046,18 @@ class Reader:
         for label, unit, given in found:
             if given[0] is None or given[1] is None:
                 continue                              # the missing entry is already a problem
-            scale = max(q[0] for q in given if q)             # a row is one quantity, with its own scale
-            bars = [None if q is None else Bar(cite_mark(q[2], q[3]), Percent(100 * q[0] / scale if scale else 0.0))
-                    for q in given]
-            rows.append(CompareRow(label, unit, *bars))
+            numbers = [q[0] for q in given if q]              # a row is one quantity, with its own scale
+            decades = None
+            if axis == "log":
+                if min(numbers) <= 0:
+                    raise OverviewError(f"row {bare(label)!r}: a log axis needs values above zero")
+                first, last = math.floor(math.log10(min(numbers))), math.ceil(math.log10(max(numbers)))
+                decades = (first, max(last, first + 1))
+                place = lambda v: (math.log10(v) - first) / (decades[1] - first)
+            else:
+                place = lambda v: v / max(numbers) if max(numbers) else 0.0
+            bars = [None if q is None else Bar(cite_mark(q[2], q[3]), Percent(100 * place(q[0]))) for q in given]
+            rows.append(CompareRow(label, unit, *bars, decades))
         return Compare(self.prose(data.get("title", "")), tuple(self.required(n, "series name") for n in data["series"]),
                        colours, better, tuple(rows))
 
