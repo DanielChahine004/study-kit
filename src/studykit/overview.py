@@ -112,13 +112,14 @@ alt text, nor what the tool adds by itself (the "results saved DATE" line with a
 A picture may instead say `draw = "scripts/fig.py"` and `data = ["results/a.json"]`, with `format = "png"` (the
 default) or "svg": `build` and `confirm` run that tracked script, with the running Python and without a shell, as
 `python SCRIPT OUT` in the project folder, OUT being a file in a temporary folder that is removed afterwards. A
-non-zero exit, no output or more than 120 s fails the build. `check` only validates the paths unless given
+non-zero exit, no output or more than 120 s fails the build. So does a script that changes a file `git status` lists (named in the\nrefusal and not restored) or leaves anything but a plain file at OUT. Every process it started is killed. `check` only validates the paths unless given
 --draw, and says which sections it therefore cannot compare. The script must draw the same bytes from the same
 data (in matplotlib, SVG needs metadata={"Date": None} and a fixed svg.hashsalt). Script and data files count in
 the section's date and "(uncommitted changes)". Numbers drawn inside any picture are NOT checked.
 
 Every section that shows must hold a visual outside folds: a picture, bars with a row, or a flow that has a picture
-or is in a row, a compare or a grid. Exempt: the "aim" section, and a `place = "gap"` note under 40 words.
+or is in a row, a compare or a grid. Exempt: the "aim" section, and the `place = "gap"` notes while those without a visual hold under 40 words
+together.
 
 The measures are the `Measures:` line of `## Objective`, split on ";". Titles and texts may hold no numeric
 character (str.isnumeric: digits, superscripts, fractions) outside a {placeholder} or a listed term; this
@@ -140,11 +141,15 @@ Known gaps
 - A bound written in words ("under", "at most") does not stop a quote of the bare number.
 - A cited value's source is a `title` attribute, which does not show on a phone.
 - Numbers drawn inside a picture are not checked.
+- A drawing script that reads an undeclared, untracked file is not seen; nor is a change it makes to a
+  git-ignored file or outside the repository, or a process that leaves its process group.
+- A row of three one-word boxes can be a section's only visual.
 - A change to a file marked `git update-index --assume-unchanged` is not flagged; nor is one to a module that the
   facts code or a drawing script imports.
 """
 import argparse
 import base64
+import contextlib
 import csv
 import dataclasses
 import datetime
@@ -155,6 +160,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -191,7 +197,7 @@ HYPHEN = re.compile(rf"(?<={LETTER})-+(?={LETTER})")               # a hyphen do
 ROW_BOXES, BOX_WORDS = (3, 6), 8     # a flow in a row
 PICTURE_BYTES = 2_000_000            # the largest picture a page takes
 SERIES = (Colour("#0072b2"), Colour("#999999"))      # ours and theirs, where compare names no colours
-GAP_WORDS = 40                       # a gap note shorter than this needs no visual
+GAP_WORDS = 40                       # gap notes holding fewer words together need no visual
 DRAW_TIMEOUT = 120                   # seconds a drawing script may take
 MAP_CELLS, PRINTED_CELLS = 4096, 100  # the most a grid holds, and the most it holds with printed values
 PLAN = "plan/overview.toml"
@@ -624,6 +630,8 @@ def numeric(value: object) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
+    except OverflowError as e:
+        raise OverviewError("it holds an integer too large for a number") from e
     if not math.isfinite(number):
         return None
     return int(number) if isinstance(value, int) else number
@@ -683,6 +691,8 @@ def shown(value: object, spec: str | None) -> str:
         raise OverviewError(f"the cell holds {value!r}: no value")
     try:
         return format(number, spec)
+    except OverflowError as e:
+        raise OverviewError("it holds an integer too large for a number") from e
     except ValueError as e:
         raise OverviewError(f"format {spec!r} does not fit {value!r}: {e}") from e
 
@@ -801,20 +811,55 @@ def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict, objec
     return Value(name, text, cite, (), number=numeric(text), form="cite")
 
 
+def repository_state(root: Path) -> dict[str, str]:
+    """Each path `git status` lists in the repository of `root`, with its status and a hash of what it holds."""
+    top = git(root, "rev-parse", "--show-toplevel")
+    listed = git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
+    if top.returncode or listed.returncode:
+        raise OverviewError(f"git cannot list the changes: {(top.stderr or listed.stderr).strip()}")
+    state = {}
+    for line in filter(None, listed.stdout.split("\0")):
+        path = Path(top.stdout.rstrip("\n")) / line[3:]
+        if path.is_symlink():
+            held = os.readlink(path)
+        else:
+            held = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+        state[line[3:]] = f"{line[:2]} {held}"
+    return state
+
+
 def run_drawing(root: Path, rel: str, form: str) -> bytes:
     """What `python SCRIPT OUT`, run in the project, writes to OUT, a file in a folder made and removed here."""
-    with tempfile.TemporaryDirectory(prefix="overview-") as folder:
+    if os.name != "posix":
+        raise OverviewError("drawing scripts need a POSIX system, to stop every process one starts")
+    with tempfile.TemporaryDirectory(prefix="overview-") as folder, tempfile.TemporaryFile() as errors:
         out = Path(folder) / f"picture.{form}"
-        try:
-            done = subprocess.run([sys.executable, str(root / rel), str(out)], cwd=root, capture_output=True,
-                                  text=True, errors="replace", timeout=DRAW_TIMEOUT,
+        before = repository_state(root)
+        script = subprocess.Popen([sys.executable, str(root / rel), str(out)], cwd=root, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True,
                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-        except subprocess.TimeoutExpired as e:
-            raise OverviewError(f"drawing script {rel} took more than {DRAW_TIMEOUT} s") from e
-        if done.returncode:
-            tail = " | ".join(done.stderr.strip().splitlines()[-5:])
-            raise OverviewError(f"drawing script {rel} failed with exit {done.returncode}: {tail}")
-        if not out.is_file() or not out.stat().st_size:
+        late = False
+        try:
+            script.wait(DRAW_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            late = True
+        finally:
+            with contextlib.suppress(ProcessLookupError):       # the script and whatever it started
+                os.killpg(script.pid, signal.SIGKILL)
+            script.wait()
+        after = repository_state(root)
+        if changed := sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p)):
+            raise OverviewError(f"drawing script {rel} changed files of the repository (left as they are now): "
+                                + ", ".join(changed))
+        if late:
+            raise OverviewError(f"drawing script {rel} took more than {DRAW_TIMEOUT} s")
+        if script.returncode:
+            errors.seek(0)
+            tail = " | ".join(errors.read().decode(errors="replace").strip().splitlines()[-5:])
+            raise OverviewError(f"drawing script {rel} failed with exit {script.returncode}: {tail}")
+        if out.is_symlink() or (out.exists() and not out.is_file()) or out.resolve().parent != Path(folder).resolve():
+            raise OverviewError(f"drawing script {rel}: what it left at the output path is not a plain file there")
+        if not out.exists() or not out.stat().st_size:
             raise OverviewError(f"drawing script {rel} wrote no picture to the path it was given")
         return out.read_bytes()
 
@@ -1200,7 +1245,7 @@ class Reader:
         if len(data["series"]) != 2:
             raise OverviewError("'series' is two names: ours, then what it is compared with")
         keys = data.get("colours")
-        if keys is not None and (len(keys) != 2 or not all(k in self.colours for k in keys)):
+        if keys is not None and (len(keys) != 2 or not all(isinstance(k, str) and k in self.colours for k in keys)):
             raise OverviewError(f"'colours' is two keys of [overview] colours, not {keys!r}")
         colours = SERIES if keys is None else tuple(self.colours[k] for k in keys)
         if not data["items"]:
@@ -1293,6 +1338,8 @@ class Reader:
                     value = int(value) if re.fullmatch(r"\s*[+-]?[0-9]+\s*", value) else float(value)
                 except ValueError:
                     pass
+            if isinstance(value, int) and abs(value) > sys.float_info.max:
+                raise OverviewError(f"{rel}: a cell holds an integer too large for a number")
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise OverviewError(f"{rel}: cell {value!r} is not a number")
             return value
@@ -1319,6 +1366,8 @@ class Reader:
             low = -high
         else:
             low, high = min(flat), max(flat)
+        if not math.isfinite(high - low):
+            raise OverviewError(f"{rel}: its values span too wide a range to colour ({low:g} to {high:g})")
         place = lambda v: (v - low) / (high - low) if high > low else (0.5 if scale == "diverging" else 0.0)
         cells = tuple(tuple(Cell(place(v), unsigned_zero(shown(v, spec)) if printed else "") for v in r) for r in matrix)
         alt = self.required(data["alt"], "alt")
@@ -1465,12 +1514,14 @@ def draws(block: Block) -> bool:
 
 
 def unillustrated(sections: tuple[Section, ...], words: tuple[tuple[str, int], ...]) -> list[str]:
-    """A refusal for each section that shows words and no visual. The aim is exempt, and so is a gap note under
-    GAP_WORDS words; a folded section does not show."""
+    """A refusal for each section that shows words and no visual. The aim is exempt, and so are the gap notes while
+    those without a visual hold under GAP_WORDS words together; a folded section does not show."""
     count = dict(words)
-    return [f"section {s.id}: no picture, chart or drawing outside folds ({count[s.id]} words)" for s in sections
-            if s.place != "fold" and s.kind != "aim" and not (s.place == "gap" and count[s.id] < GAP_WORDS)
-            and not any(draws(b) for b in s.body)]
+    bare_ones = [s for s in sections if s.place != "fold" and s.kind != "aim" and not any(draws(b) for b in s.body)]
+    gap_words = sum(count[s.id] for s in bare_ones if s.place == "gap")
+    return [f"section {s.id}: no picture, chart or drawing outside folds ({count[s.id]} words"
+            + (f"; {gap_words} words in the page's gap notes without one, {GAP_WORDS} or more" if s.place == "gap" else "")
+            + ")" for s in bare_ones if s.place != "gap" or gap_words >= GAP_WORDS]
 
 
 def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (), draw: bool = False) -> Model:
@@ -1758,7 +1809,16 @@ def confirm(root: Path, model: Model, section: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    """The `overview` command; the exit status."""
+    """The `overview` command; the exit status. An error no refusal names is one line and exit status 2."""
+    try:
+        return command(argv)
+    except Exception as e:
+        print(f"internal error: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
+        return 2
+
+
+def command(argv: list[str]) -> int:
+    """`main` without its last resort."""
     ap = argparse.ArgumentParser(prog="python -m studykit overview", description="a project's checked one-page overview")
     ap.add_argument("command", choices=("check", "build", "confirm"))
     ap.add_argument("section", nargs="?")

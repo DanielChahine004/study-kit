@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 import zlib
 from pathlib import Path
@@ -278,7 +279,7 @@ def test_a_raising_holds_guard_is_not_caught(tmp_path):
     repo = paper(tmp_path, facts=FACTS.replace('    open(', '    raise AssertionError("holds: edge not below plan")\n    open('))
     r = run(repo, "check")
     assert r.returncode != 0
-    assert "Traceback" in r.stderr and "AssertionError: holds: edge not below plan" in r.stderr
+    assert r.returncode == 2 and "internal error: AssertionError: holds: edge not below plan" in r.stderr
 
 
 # --- 5: measures -------------------------------------------------------------------------------
@@ -1599,7 +1600,7 @@ def test_visual_a_short_gap_note_needs_none(tmp_path, count, code):
 
 FIG = '''import json, sys
 from pathlib import Path
-Path("ran.txt").write_text(sys.argv[1])
+Path("../ran.txt").write_text(sys.argv[1])      # outside the repository
 n = json.load(open("results/d.json"))["n"]
 Path(sys.argv[1]).write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{n}" height="4"/>')
 '''
@@ -1619,14 +1620,14 @@ def embedded(page: str) -> str:
 def test_draw_build_runs_the_script_and_check_does_not(tmp_path):
     repo = drawing(tmp_path)
     assert run(repo, "check").returncode == 0
-    assert not (repo / "ran.txt").exists()
+    assert not (repo.parent / "ran.txt").exists()
     assert 'width="7"' in embedded(built(repo))
-    out = Path((repo / "ran.txt").read_text())
+    out = Path((repo.parent / "ran.txt").read_text())
     assert out.suffix == ".svg" and not out.parent.exists() and repo not in out.parents
     said = (repo / "plan/overview.sources.md").read_text()
     assert "drawn by `scripts/fig.py` from `results/d.json`" in said and "not checked" in said
-    (repo / "ran.txt").unlink()
-    assert run(repo, "check", "--draw").returncode == 0 and (repo / "ran.txt").exists()
+    (repo.parent / "ran.txt").unlink()
+    assert run(repo, "check", "--draw").returncode == 0 and (repo.parent / "ran.txt").exists()
 
 
 def test_draw_makes_a_png_by_default(tmp_path):
@@ -1686,7 +1687,7 @@ def test_draw_check_validates_without_running(tmp_path, old, new, said):
         (repo / rel).write_text(FIG)
     lines = refused(repo)
     assert any(l.startswith("section dose: ") and said in l for l in lines), lines
-    assert not (repo / "ran.txt").exists()
+    assert not (repo.parent / "ran.txt").exists()
 
 
 # --- build 7: compare -------------------------------------------------------------------------------
@@ -2095,3 +2096,102 @@ def test_row_flow_counts_its_picture_label_in_the_eight_words(tmp_path, label, c
                                               f'[{{ file = "f.svg", alt = "x", label = "{label}" }}] }}')
     r = run(project(tmp_path, body(element.strip()), {"f.svg": f"<svg {SVG_NS}/>"}), "check")
     assert r.returncode == code, r.stdout + r.stderr
+
+
+# --- build 8: gap notes together, a drawing script held in, named refusals ----------------------------------
+
+def gaps(*counts: int) -> str:
+    return "".join(f'\n[[section]]\nid = "g{n}"\ntitle = "N"\nplace = "gap"\ntext = "{"word " * count}"\n'
+                   for n, count in zip("abcdefghijkl", counts))
+
+
+@pytest.mark.parametrize("counts, code", [((20, 19), 0), ((20, 20), 1), ((39,) * 12, 1)])
+def test_visual_the_gap_notes_of_a_page_share_one_allowance(tmp_path, counts, code):
+    r = run(project(tmp_path, TOML + gaps(*counts)), "check")
+    assert r.returncode == code, r.stdout + r.stderr
+    if code:
+        assert f"{sum(counts)} words in the page's gap notes" in r.stderr, r.stderr
+
+
+OUT_SVG = f"open(sys.argv[1], 'w').write('<svg/>')\n"
+
+
+@pytest.mark.parametrize("act, named", [
+    ("open('results/a.csv', 'w').write('case,edge\\ndev,9.9\\n')", "results/a.csv"),
+    ("open('new.txt', 'w').write('x')", "new.txt"),
+    ("import os; os.remove('results/a.csv')", "results/a.csv")])
+def test_draw_a_script_that_changes_the_repository_fails_naming_it(tmp_path, act, named):
+    r = run(drawing(tmp_path, f"import sys\n{act}\n{OUT_SVG}"), "build")
+    assert r.returncode == 1 and "changed" in r.stderr and named in r.stderr, r.stderr
+
+
+def test_draw_a_change_to_an_already_modified_file_is_seen(tmp_path):
+    repo = drawing(tmp_path, f"import sys\nopen('results/a.csv', 'a').write('x,1\\n')\n{OUT_SVG}")
+    (repo / "results/a.csv").write_text(CSV + "y,2\n")
+    r = run(repo, "build")
+    assert r.returncode == 1 and "results/a.csv" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("act, said", [
+    ("os.symlink(os.path.abspath('results/d.json'), sys.argv[1])", "not a plain file"),
+    ("os.mkdir(sys.argv[1])", "not a plain file"),
+    ("os.mkfifo(sys.argv[1])", "not a plain file")])
+def test_draw_the_output_must_be_a_plain_file(tmp_path, act, said):
+    r = run(drawing(tmp_path, f"import os, sys\n{act}\n"), "build")
+    assert r.returncode == 1 and said in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("then", ["time.sleep(30)", OUT_SVG])
+def test_draw_no_process_of_the_script_is_left(tmp_path, monkeypatch, then):
+    from studykit import overview
+    note = tmp_path / "pid"
+    script = ("import subprocess, sys, time\n"
+              "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              f"open({str(note)!r}, 'w').write(str(p.pid))\n{then}\n")
+    repo = drawing(tmp_path, script)
+    monkeypatch.setattr(overview, "DRAW_TIMEOUT", 3)
+    try:
+        overview.run_drawing(repo, "scripts/fig.py", "svg")
+    except overview.OverviewError as e:
+        assert "more than 3 s" in str(e)
+    stat = Path(f"/proc/{note.read_text()}/stat")
+    for _ in range(50):
+        if not stat.exists() or stat.read_text().rpartition(")")[2].split()[0] == "Z":
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the grandchild still runs")
+
+
+BIG = "9" * 400
+
+
+@pytest.mark.parametrize("fmt", ["d", ".1f"])
+def test_a_huge_integer_in_an_entry_is_a_named_refusal(tmp_path, fmt):
+    data = '{"data":{"rows":[{"tag":"dev","pet":{"sobp":%s}}]}}' % BIG
+    lines = refused(project(tmp_path, sub('format = ".1f" }\nold', f'format = "{fmt}" }}\nold'), {"results/b.json": data}))
+    assert any("entry dose" in l and "too large" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("data, said", [(f"[[1, {BIG}]]", "too large"), ("[[-1e308, 1e308]]", "too wide")])
+@pytest.mark.parametrize("scale", ["sequential", "diverging"])
+def test_a_huge_grid_value_is_a_named_refusal(tmp_path, data, said, scale):
+    lines = refused(mapped(tmp_path, grid(f'scale = "{scale}"\nformat = ".1f"\n'), data))
+    assert any(said in l for l in lines), lines
+
+
+def test_compare_colours_that_are_not_names_are_refused(tmp_path):
+    lines = refused(compared(tmp_path, ONE_ROW + 'colours = [["a"], ["b"]]\n'))
+    assert any("two keys" in l for l in lines), lines
+
+
+def test_an_unexpected_error_is_one_line_with_exit_two(tmp_path, monkeypatch, capsys):
+    from studykit import overview
+
+    def boom(*a, **k):
+        raise RuntimeError("first\nsecond")
+
+    monkeypatch.setattr(overview, "resolve", boom)
+    monkeypatch.chdir(project(tmp_path))
+    assert overview.main(["check"]) == 2
+    assert capsys.readouterr().err == "internal error: RuntimeError: first second\n"
