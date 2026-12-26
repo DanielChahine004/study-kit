@@ -235,6 +235,8 @@ in an appendix.
 E7. A figure with several panels letters them (a), (b), (c) through
 `figures.label_panels`, and its caption refers to every panel by its
 letter.
+Panels that share no axis, scale or legend are saved as separate files
+and set as subfigures; panels that share one stay in one file.
 Test: the figure's panels carry their letters and the caption mentions
 each one, singly or as a range, "(a to c)". An image made outside the kit
 (a photo, a diagram) follows the same rule by hand, since no check can see
