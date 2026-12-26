@@ -129,7 +129,7 @@ def test_build_fills_values_dates_and_writes_sources_apart(tmp_path):
     assert "The far edge is off by 0.21 millimetres." in page
     assert "The dose error is 2.6 percent." in page
     assert "A study reports 1.7 percent." in page
-    assert "2026-03-04" in page
+    assert ">Results saved 2026-03-04</p>" in page
     assert "<script" not in page and "results/a.csv" not in page and "Author et al." not in page
     sources = (repo / "plan/overview.sources.md").read_text()
     assert "results/a.csv" in sources and "Author et al. 2022" in sources and "lower ion-count error" in sources

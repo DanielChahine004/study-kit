@@ -31,7 +31,7 @@ plan/overview.toml:
     measure = "edge error"             # words found in exactly one measure (kind = "measure" only)
     title = "Far edge"                 # open sections are numbered by the tool
     place = "left"                     # "left" (default), "right" (second PC column), "fold", "gap" (callout)
-    note = "Development results"       # grey line under the title; the results date is appended
+    note = "Development results"       # grey line under the title; "results saved DATE" is appended
     text = "Off by {b} millimetres."   # a blank line starts a paragraph; `text` comes before `body`
     values_hash = "..."                # written by `confirm`
     objective_hash = "..."             # written by `confirm` (kind = "measure" only)
@@ -993,7 +993,7 @@ def render_blocks(blocks: tuple[Block, ...]) -> str:
 def render_section(s: Section, number: int | None) -> str:
     """One section as a card, a fold or the callout, with its date line and marker."""
     mark = f'<span class="check">check the wording: {html.escape(", ".join(s.marks))}</span>' if s.marks else ""
-    dated = f"results of {s.date}" if s.date else ""
+    dated = f"results saved {s.date}" if s.date else ""
     line = "; ".join(x for x in (rich(s.note), html.escape(dated)) if x)
     line = f'<p class="d">{line[0].upper() + line[1:]}</p>' if line else ""
     body = render_blocks(s.body)
