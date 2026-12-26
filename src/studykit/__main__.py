@@ -15,6 +15,7 @@ python -m studykit sync       before the tests. kit.toml names the kit: write th
                               repository (activation, .gitignore, rules copy) and say when a release is out.
                               Still pinned in pixi.toml: move the pin to a newer release. Never fails, and
                               updates nothing offline, in CI, or with STUDYKIT_NO_UPDATE=1
+python -m studykit overview check|build|confirm   a project's checked one-page overview (see overview.py)
 python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
 python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
@@ -173,6 +174,7 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     {"status": lambda: print(status_line()), "rules": lambda: rules_cmd(sys.argv[2:]), "bump": bump, "sync": sync,
      "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
+     "overview": lambda: sys.exit(__import__("studykit.overview", fromlist=["main"]).main(sys.argv[2:])),
      "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:]),
      "xref": lambda: xref.main(sys.argv[2:]),
      "move": lambda: sys.exit(move.main(sys.argv[2:])),
