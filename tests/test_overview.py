@@ -1314,13 +1314,21 @@ def test_w2_a_bad_range_is_refused(tmp_path, entry):
     assert any("entry old:" in l for l in lines), lines
 
 
-@pytest.mark.parametrize("text", ["{day}.{n}", "{n}.{day}", "{day},{n}", "{n},{day}", "{day}{n}", "{n}{day}", "{day}.",
-                                  "{day}**.**{n}", "{n}.**{day}**"])
-def test_w2_a_date_beside_a_point_or_digit_is_refused(tmp_path, text):
+@pytest.mark.parametrize("text", ["{day}.{n}", "{n}.{day}", "{day},{n}", "{n},{day}", "{day}{n}", "{n}{day}", "{day}{day}",
+                                  "{day}.{day}", "3.{day}", "{day}.5", "{day},5", "{day}**.**{n}", "{n}.**{day}**"])
+def test_w2_a_date_joined_to_a_number_is_refused(tmp_path, text):
     values = OLD + '\nday = { date = "2026-01-07", style = "day-month" }\nn = { cite = "x", value = "21" }'
     toml = sub("Find the dose.", f"Error {text} now.", sub(OLD, values))
     lines = refused(project(tmp_path, toml))
     assert any(l.startswith("section aim: ") and "date" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("said", ["As of {day}.", "Run on {day}, the rest later.", "Seen ({day}) here.",
+                                  "Up to {day}. {n} runs.", "Only {n}, {day} and later."])
+def test_w2_punctuation_after_or_before_a_date_is_accepted(tmp_path, said):
+    values = OLD + '\nday = { date = "2026-01-07" }\nn = { cite = "x", value = "21" }'
+    page = built(project(tmp_path, sub("Find the dose.", said, sub(OLD, values))))
+    assert said.split("{day}")[0].split("{n}")[-1] + "7 Jan 2026" + said.split("{day}")[1].split("{n}")[0] in page
 
 
 def test_w2_a_date_among_words_is_accepted(tmp_path):

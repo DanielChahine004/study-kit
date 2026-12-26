@@ -72,7 +72,8 @@ and exactly one row must match. In JSON, `where` keys and `column` may be dotted
 `format` is a Python format spec; a JSON float needs one, and a text cell with one must hold a number. No
 entry may resolve to nothing, "none", "nan" or "inf". A `cite` value is one number with an optional unit word
 or "%": ASCII digits, "." as the decimal mark, "," only between groups of three, no month names; on the page it
-carries its citation as a title attribute. A date placeholder may not touch ".", "," or a digit. An `objective`
+carries its citation as a title attribute. A date placeholder may not touch a digit or another placeholder,
+nor be joined to one through a single "." or "," without a space ("{d}." and "{d}, then" are fine). An `objective`
 value is such a number, with its leading bound sign (< > ~ and the like) if it has one, and must stand in the
 `## Objective` section as a whole quantity: not beside "/", ":", a dash, "×", "<", ">" or a further number, and
 with its unit ("%", mm, Gy, ...) where one stands there. A section quoting an uncommitted Objective says so. The
@@ -163,6 +164,10 @@ UNIT_WORDS = ("%|\u2030|\u00b0C|\u00b0|mm[\u00b2\u00b3]?|cm[\u00b2\u00b3]?|\u00b
 HOME = re.compile(r"/(?:home|mnt|Users)/")
 URL = re.compile(r"\b(?!file:)[A-Za-z][A-Za-z0-9+.-]*://(?=[^/\s])[^\s\"'<>()\[\]\u2018\u2019\u201c\u201d]*")
 DATE_START, DATE_END = "\x07", "\x0e"                                # around a date while its neighbours are checked
+VALUE_START, VALUE_END = "\x0f", "\x10"                              # around any other value, meanwhile
+MARKS = DATE_START + DATE_END + VALUE_START + VALUE_END
+# a date against a digit or another placeholder, directly or through one "." or ","
+JOINED = re.compile(rf"{DATE_END}[.,]?[0-9{DATE_START}{VALUE_START}]|[0-9{DATE_END}{VALUE_END}][.,]?{DATE_START}")
 UNCOMMITTED = "(uncommitted changes)"
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 SCRIPTS = (".py", ".sh", ".R", ".jl", ".ipynb")
@@ -725,14 +730,15 @@ class Reader:
                 return ""
             self.cited.add((name, value.text))
             shown_as = cite_mark(value.text, value)
-            return f"{DATE_START}{shown_as}{DATE_END}" if value.form == "date" else shown_as
+            start, end = (DATE_START, DATE_END) if value.form == "date" else (VALUE_START, VALUE_END)
+            return f"{start}{shown_as}{end}"
 
         if re.search(r"[{}]", PLACEHOLDER.sub("", template)):
             self.problem("unmatched brace")
         text = PLACEHOLDER.sub(put, template)
-        if re.search(rf"[.,0-9]{DATE_START}|{DATE_END}[.,0-9]", bare(text).replace("*", "")):
-            self.problem(f"a date may not touch '.', ',' or a digit: {template!r}")
-        text = text.replace(DATE_START, "").replace(DATE_END, "")
+        if JOINED.search(bare(text).replace("*", "")):
+            self.problem(f"a date is joined to a digit or another placeholder: {template!r}")
+        text = text.translate(str.maketrans("", "", MARKS))
         self.texts.append(bare(text))
         return text
 
