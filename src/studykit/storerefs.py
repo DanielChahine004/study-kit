@@ -357,6 +357,19 @@ def problems() -> list[str]:
     return out
 
 
+def key_problems() -> list[str]:
+    """Cited keys that are not the store's: missing there, held under another key, or with another DOI here.
+    The check of [references] source = "keys", which leaves the bibliography as it is written."""
+    store, dois = load(), paper_dois()
+    cited = set().union(*(cited_keys(p) for p in S.PAPERS))
+    out = not_in_store(sorted(cited - set(store.entries)), store, dois)
+    for key in sorted(cited & set(store.entries)):
+        want = store.entries[key].doi
+        if key in dois and want and dois[key] != want:
+            out.append(f"{key}: this repository gives DOI {dois[key]}, the store {want}")
+    return out
+
+
 # --- --adopt --------------------------------------------------------------------------
 
 def renames(store: Store, dois: dict[Key, Doi], cited: set[Key]) -> dict[Key, Key]:

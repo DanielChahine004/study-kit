@@ -576,6 +576,15 @@ def _bibs():
     return [(R.PAPER, R.OUT)]
 
 
+@pytest.mark.skipif(not R.STORE_KEYS, reason='kit.toml has no [references] source = "keys" or "store"')
+def test_cited_works_are_the_stores():
+    """Every key a writeup cites is the paper store's key for that work, with the same DOI."""
+    if not storerefs.here():
+        pytest.skip(f"cited keys not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
+    bad = storerefs.key_problems()
+    assert not bad, "\n".join(bad)
+
+
 @_store
 def test_reference_list_is_the_stores():
     """Same keys and DOIs as the paper store gives for the cited keys, and no entry the store lacks."""

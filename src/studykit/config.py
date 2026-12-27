@@ -56,7 +56,8 @@
     skip = ["correspondence.md", "plan/**"]   # a push changing only these runs nothing (the default)
 
     [references]                          # optional (studykit.references)
-    source = "list"                       # "store": report/references.txt, .json and each references.bib are
+    source = "list"                       # "keys": each cited key must be the paper store's key for that work,
+                                          # same DOI; the bibliography stays as written. "store": report/references.txt, .json and each references.bib are
                                           # generated from the paper store (`python -m studykit references --from-store`)
 
     [rules]

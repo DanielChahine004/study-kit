@@ -306,3 +306,34 @@ def test_adopt_covers_every_writeup_with_a_hand_written_bibliography(repo: Path)
     for paper in ("paper", "second"):
         assert (repo / paper / "sections/body.tex").read_text() == r"\cite{Quell2001}" + "\n"
         assert bib(repo, paper).startswith("@article{Quell2001,")
+
+
+# --- source = "keys": a hand-written bibliography whose keys are the store's ----------------
+
+KEYS_TOML = '[papers.paper]\n\n[references]\nsource = "keys"\n'
+HAND = "@article{Quell2001,\n  title = {Glow},\n  doi = {10.9999/glow.1}\n}\n"
+
+
+def keys_test(root: Path, **kw: Path) -> subprocess.CompletedProcess:
+    return run(root, "-m", "pytest", "--pyargs", "studykit.testing", "-q", "-rs", "-p", "no:cacheprovider", "-k", "cited_works_are_the_stores", **kw)
+
+
+@pytest.mark.parametrize("cites,hand,says", [
+    # a paper that named a work by its own key: 27 references of one real paper, found 28 Dec 2026
+    (r"\cite{quell2001glow}", HAND.replace("Quell2001", "quell2001glow"), "the store holds 10.9999/glow.1 as Quell2001"),
+    (r"\cite{Nemo2010}", "@article{Nemo2010,\n  doi = {10.9999/absent.3}\n}\n", "paperstore add 10.9999/absent.3"),
+    (r"\cite{Quell2001}", HAND.replace("glow.1", "other.9"), "DOI 10.9999/other.9, the store 10.9999/glow.1"),
+])
+def test_with_source_keys_each_cited_key_is_the_stores(repo, cites, hand, says):
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": hand})
+    body(repo, cites)
+    r = keys_test(repo)
+    assert r.returncode != 0 and says in r.stdout.split("short test summary")[0], r.stdout + r.stderr
+
+
+def test_with_source_keys_a_hand_written_bibliography_passes_and_stays(repo):
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\cite{Quell2001}")
+    out = ok(keys_test(repo))
+    assert "1 passed" in out and bib(repo) == HAND
+    assert "not checked against the paper store" in ok(keys_test(repo, store=repo / "nowhere"))

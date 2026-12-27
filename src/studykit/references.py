@@ -55,8 +55,11 @@ _REF = _CFG.get("references", {})
 LIST = ROOT / _REF.get("list", "report/references.txt")
 CACHE = ROOT / _REF.get("cache", "report/references.json")
 SOURCE = _REF.get("source", "list")        # who writes LIST: a person ("list") or --from-store ("store")
-if SOURCE not in ("list", "store"):
-    sys.exit(f'kit.toml [references] source = {SOURCE!r}: "list" (the default) or "store"')
+if SOURCE not in ("list", "store", "keys"):
+    sys.exit(f'kit.toml [references] source = {SOURCE!r}: "list" (the default), "keys" or "store"')
+STORE_KEYS = SOURCE in ("keys", "store")   # every cited key is the paper store's key for that work
+if SOURCE == "keys":                       # the bibliography stays as written (by hand or from the list)
+    SOURCE = "list"
 
 
 def _bib():
