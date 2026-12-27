@@ -55,6 +55,10 @@
     drafts = ["paper1"]                   # build/<p>-draft/draft.pdf published to the drafts branch after a push to main
     skip = ["correspondence.md", "plan/**"]   # a push changing only these runs nothing (the default)
 
+    [references]                          # optional (studykit.references)
+    source = "list"                       # "store": report/references.txt, .json and each references.bib are
+                                          # generated from the paper store (`python -m studykit references --from-store`)
+
     [rules]
     copy = "report/writing-rules.md"      # where `python -m studykit rules` puts the core rules
     agent = "CLAUDE.md"                   # optional: the file whose marked part holds the kit's shared agent

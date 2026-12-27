@@ -43,7 +43,11 @@ repositories and the thesis hold the same rules and checks:
   people's names and paper text: keep it in a private repository;
 - **references** (`studykit.references`): a writeup's `references.bib` generated from
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
-  invented reference cannot enter it and a DOI that names another paper fails on its key;
+  invented reference cannot enter it and a DOI that names another paper fails on its key. With
+  kit.toml `[references] source = "store"` the list and the cache are generated instead, from a
+  paperstore folder (`$PAPERSTORE`, else `../thesis-papers`):
+  `python -m studykit references --from-store` takes each cited key's entry from it, `--adopt` moves a
+  paper's keys to the store's where the DOI is the same, and the tests hold the list to the store;
 - **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes
   `plan/overview.html` from `plan/overview.toml` (`overview example` prints a starter): one script-free file with open sections on top and folds
   below, made of text, bar charts, tables, pictures (also drawn at build time by a tracked script), comparisons,

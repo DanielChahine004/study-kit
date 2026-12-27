@@ -17,6 +17,9 @@ python -m studykit sync       before the tests. kit.toml names the kit: write th
                               updates nothing offline, in CI, or with STUDYKIT_NO_UPDATE=1
 python -m studykit overview check|build|confirm   a project's checked one-page overview (see overview.py)
 python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
+python -m studykit references [--fetch|--refresh]   references.bib from report/references.txt (see references.py)
+python -m studykit references --from-store | --adopt   the same from the paper store, for a repository with
+                              [references] source = "store"; --adopt moves its keys to the store's (see storerefs.py)
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
 python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
 python -m studykit feedback [paper]   append others' Overleaf edits to report/feedback-<paper>.jsonl; `feedback comments` reads comments from Overleaf, `feedback add` logs one by hand (see feedback.py)
@@ -162,6 +165,14 @@ def sync():
     print(f"study-kit updated v{__version__} -> {new}: commit pixi.toml, pixi.lock and the rules copy")
 
 
+def references_cmd(args: list[str]) -> None:
+    """`references`, refusing a flag it does not know."""
+    bad = sorted(set(args) - {"--fetch", "--refresh", "--from-store", "--adopt"})
+    if bad:
+        sys.exit(f"studykit references: unknown argument {bad}; --fetch, --refresh, --from-store or --adopt")
+    __import__("studykit.references", fromlist=["main"]).main(args)
+
+
 def snapshot_cmd(args):
     paths = args[args.index("--") + 1:] if "--" in args else []
     args = args[:args.index("--")] if "--" in args else args
@@ -180,6 +191,7 @@ if __name__ == "__main__":
      "overview": lambda: sys.exit(__import__("studykit.overview", fromlist=["main"]).main(sys.argv[2:])),
      "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:]),
      "xref": lambda: xref.main(sys.argv[2:]),
+     "references": lambda: references_cmd(sys.argv[2:]),
      "move": lambda: sys.exit(move.main(sys.argv[2:])),
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
      "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),

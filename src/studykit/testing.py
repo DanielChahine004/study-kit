@@ -23,7 +23,8 @@ editing the kit.
 - rules:    the repository's copy of the core writing rules is the kit's, and so is the marked part of
             [rules] agent (CLAUDE.md) when kit.toml sets it
 - references: the generated bibliography is current, cites what the paper cites, and every
-            entry is its DOI's record (where report/references.txt exists)
+            entry is its DOI's record (where report/references.txt exists); with
+            [references] source = "store", the list is what the paper store gives
 - purpose:  every paper (relax: `[papers.X] purpose = false`, `[checks] purpose_plan = false`): the plan has a claim, a job for every
             section and a point for every paragraph (writing rules W5, W6); off for a paper that does not set it
 - supplement: each paper that sets `supplement = "supplement.tex"`: it builds clean, its cross-reference files are current,
@@ -554,22 +555,40 @@ def test_agent_rules_part_is_the_kits():
 # --- references: report/references.txt -> references.bib (studykit.references) ------------
 
 from studykit import references as R  # noqa: E402
+from studykit import storerefs  # noqa: E402
 
-_refs = pytest.mark.skipif(not R.LIST.exists() or R.OUT is None,
+_refs = pytest.mark.skipif(R.SOURCE == "list" and (not R.LIST.exists() or R.OUT is None),
                            reason="no generated bibliography here (report/references.txt)")
+_store = pytest.mark.skipif(R.SOURCE != "store", reason='kit.toml has no [references] source = "store"')
+_typed = pytest.mark.skipif(R.SOURCE == "store", reason="the list is generated; `paperstore check` holds each store entry to its record")
 
 
 def _cited():
+    if R.SOURCE == "store":
+        return set().union(*(storerefs.cited_keys(p) for p in R.outputs()))
     return R.cited("\n".join(tex_files(R.PAPER).values())) if R.PAPER else set()
 
 
-def _main_tex():
-    return (R.OUT.parent / "main.tex").read_text()
+def _bibs():
+    """[(writeup, its generated references.bib)]; with the store, those of the writeups that cite."""
+    if R.SOURCE == "store":
+        return [(p, out) for p, out in R.outputs().items() if out.exists() or storerefs.cited_keys(p)]
+    return [(R.PAPER, R.OUT)]
+
+
+@_store
+def test_reference_list_is_the_stores():
+    """Same keys and DOIs as the paper store gives for the cited keys, and no entry the store lacks."""
+    if not storerefs.here():
+        pytest.skip(f"references not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
+    bad = storerefs.problems()
+    assert not bad, "\n".join([*bad, f"then: {storerefs.FIX}"])
 
 
 @_refs
 def test_bibliography_is_current():
-    assert R.OUT.read_text() == R.render(), f"{R.OUT.relative_to(ROOT)} is stale: run `pixi run references`"
+    for paper, out in _bibs():
+        assert out.exists() and out.read_text() == R.render(paper), f"{out.relative_to(ROOT)} is stale: run `pixi run references`"
 
 
 @_refs
@@ -589,7 +608,7 @@ def test_every_entry_links():
     """Each generated entry carries a field its style prints as a link: a doi, or a url where the
     type prints no doi (misc) or there is no DOI. Only a book or unpublished paper may have neither."""
     bare = []
-    for kind, key, body in re.findall(r"^@(\w+)\{([^,]+),(.*?)^\}", R.OUT.read_text(), re.S | re.M):
+    for kind, key, body in [e for _, out in _bibs() for e in re.findall(r"^@(\w+)\{([^,]+),(.*?)^\}", out.read_text(), re.S | re.M)]:
         has = lambda f: re.search(rf"^\s*{f}\s*=", body, re.M)  # noqa: E731
         if not (has("url") or has("doi") and kind not in R.PRINT_NO_DOI or kind in R.NO_LINK_TYPES):
             bare.append(key)
@@ -598,14 +617,16 @@ def test_every_entry_links():
 
 @_refs
 def test_the_reference_list_prints_dois_as_links():
-    main = _main_tex()
-    style = re.search(r"\\bibliographystyle\{([^}]*)\}", main).group(1)
-    assert style not in R.DROP_DOI, f"{style} drops the doi field, so no reference would link"
-    assert re.search(r"\\newcommand\*?\{\\doi\}.*\\href\{https://doi\.org/", main), \
-        "main.tex does not define \\doi as a link to doi.org, so the DOIs print as text"
+    for _, out in _bibs():
+        main = (out.parent / "main.tex").read_text()
+        style = re.search(r"\\bibliographystyle\{([^}]*)\}", main).group(1)
+        assert style not in R.DROP_DOI, f"{style} drops the doi field, so no reference would link"
+        assert re.search(r"\\newcommand\*?\{\\doi\}.*\\href\{https://doi\.org/", main), \
+            f"{out.parent.name}/main.tex does not define \\doi as a link to doi.org, so the DOIs print as text"
 
 
 @_refs
+@_typed
 def test_every_key_matches_its_record():
     """surname + year + word, against the record: a DOI that resolves to another paper fails."""
     cache = R.load_cache()
@@ -615,6 +636,7 @@ def test_every_key_matches_its_record():
 
 
 @_refs
+@_typed
 def test_overrides_restyle_but_never_replace():
     """An override fills a gap or restyles a field; it cannot make the entry name a different work."""
     cache = R.load_cache()
