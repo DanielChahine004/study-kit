@@ -9,7 +9,7 @@ r"""A project's one-page overview, built so that no number is typed and changed 
 yet" or "NO BLOCK"; plan/overview.sources.md holds the same list. Both also print "typed by hand: N" and each
 `cite` and `date` entry (name, value, cite), the values no file, fact or Objective backs; sources.md opens with
 them, then the values quoted "from the Objective". Under each section it names each value's kind: paper fact,
-result-file row, from the Objective, cited (typed by hand) or date. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
+result-file row, from the Objective, cited (typed by hand) or date. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` records that the project's owner has checked that section's wording, storing its current hashes
 in plan/overview.toml, leaving every other byte as it was. It runs inside the project: the root is the nearest
 directory with kit.toml, else the working directory; --claude (default CLAUDE.md) holds the `## Objective` section.
 
@@ -1112,7 +1112,18 @@ class Reader:
                 self.problem(f"entry {name}: {self.failed[name]}")
         return self.values.get(name)
 
-    def prose(self, template: object) -> str:
+    def typed(self, template: str, field: str) -> None:
+        """A problem for each number typed into a field, naming the field and how to write the number there."""
+        said = template if len(template) <= 60 else template[:60] + "..."
+        for w in typed_numbers(template, self.terms):
+            if self.at.startswith("[overview]"):
+                self.problems.append(f"{self.at}: typed number {w!r}: the page's {field} takes no placeholder: remove "
+                                     f"the number, or list it in [overview] terms if it is part of a name")
+            else:
+                self.problem(f"{field} {said!r}: typed number {w!r}: add a [values] entry and write {{name}} in the "
+                             f"{field}")
+
+    def prose(self, template: object, field: str) -> str:
         """The template with its placeholders filled; typed numbers and bad placeholders are problems."""
         if not isinstance(template, str):
             self.problem(f"{template!r} must be a text")
@@ -1120,8 +1131,7 @@ class Reader:
         if CONTROL.search(template):
             self.problem("a text holds a control character")
             return ""
-        for w in typed_numbers(template, self.terms):
-            self.problem(f"typed number {w!r}: put it in a [values] entry")
+        self.typed(template, field)
 
         def put(m: re.Match) -> str:
             name = m.group(1)
@@ -1149,10 +1159,10 @@ class Reader:
         """`prose` of a template that must not be empty."""
         if isinstance(template, str) and not template.strip():
             raise OverviewError(f"empty {what}")
-        return self.prose(template)
+        return self.prose(template, what)
 
     def paragraphs(self, template: object) -> tuple[str, ...]:
-        return tuple(p.strip() for p in re.split(r"\n[ \t]*\n", self.prose(template)) if p.strip())
+        return tuple(p.strip() for p in re.split(r"\n[ \t]*\n", self.prose(template, "text")) if p.strip())
 
     # --- pictures
 
@@ -1173,7 +1183,7 @@ class Reader:
         return Image(uri, alt, label, inside)
 
     def alt(self, data: dict, what: str) -> str:
-        alt = bare(self.prose(data["alt"]))
+        alt = bare(self.prose(data["alt"], "alt"))
         if not alt.strip():
             raise OverviewError(f"picture {what}: 'alt' must not be empty")
         return alt
@@ -1290,7 +1300,7 @@ class Reader:
             raise OverviewError("each item needs one entry name per measure")
         columns, goals = [], []
         for k, m in enumerate(measures_):
-            title, unit = self.prose(m.get("title", "")), self.prose(m.get("unit", ""))
+            title, unit = self.prose(m.get("title", ""), "title"), self.prose(m.get("unit", ""), "unit")
             spec = m.get("format")
             if spec is not None:
                 check_format(spec)
@@ -1325,7 +1335,7 @@ class Reader:
                 self.cited.add((name, text))
                 self.texts.append(text + bare(unit))
                 cells.append(Bar(cite_mark(text, value) + unit, Percent(100 * number / top if top else 0.0)))
-            rows.append(BarRow(self.prose(item["label"]), self.colours[item["colour"]], tuple(cells)))
+            rows.append(BarRow(self.prose(item["label"], "label"), self.colours[item["colour"]], tuple(cells)))
         targets = tuple(None if g is None or c[3] is None else
                         Bar(g[1] + c[1], Percent(100 * g[0] / c[3] if c[3] else 0.0)) for g, c in zip(goals, columns))
         return Bars(tuple(c[0] for c in columns), grouped, data.get("head", False), tuple(rows), targets)
@@ -1394,7 +1404,7 @@ class Reader:
             if not alone and "against" not in item:
                 raise OverviewError("a row has no 'against': give one, or name one series only and give each row a 'target'")
             given = [self.quantity(item[k]) if k in item else None for k in ("value", "against", "target")]
-            label, unit = self.required(item["label"], "label"), self.prose(item.get("unit", ""))
+            label, unit = self.required(item["label"], "label"), self.prose(item.get("unit", ""), "unit")
             units = dict.fromkeys(u for u in (bare(unit), *(q[1] for q in given if q)) if u)
             if len(units) > 1:
                 raise OverviewError(f"row {bare(label)!r} holds values of different units: {', '.join(units)}")
@@ -1418,7 +1428,7 @@ class Reader:
                 place = lambda v: v / max(numbers) if max(numbers) else 0.0
             bars = [None if q is None else Bar(cite_mark(q[2], q[3]), Percent(100 * place(q[0]))) for q in given]
             rows.append(CompareRow(label, unit, *bars, decades))
-        return Compare(self.prose(data.get("title", "")), tuple(self.required(n, "series name") for n in data["series"]),
+        return Compare(self.prose(data.get("title", ""), "title"), tuple(self.required(n, "series name") for n in data["series"]),
                        colours, better, tuple(rows))
 
     # --- grid
@@ -1515,8 +1525,8 @@ class Reader:
         self.files.append(RelPath(rel))
         self.shown_files.append(RelPath(rel))
         self.pictures.append(f"grid drawn from `{rel}`")
-        words = [self.prose(data.get(k, "")) for k in ("title", "unit")]
-        axes = [self.prose(data.get(k, "")) for k in ("xlabel", "ylabel")]
+        words = [self.prose(data.get(k, ""), k) for k in ("title", "unit")]
+        axes = [self.prose(data.get(k, ""), k) for k in ("xlabel", "ylabel")]
         return Grid(words[0], words[1], bare(alt), *axes, scale, unsigned_zero(shown(low, spec)),
                     unsigned_zero(shown(high, spec)), cells, across, down)
 
@@ -1541,8 +1551,8 @@ class Reader:
                 raise OverviewError("empty table: it needs a head and rows")
             if not all(isinstance(r, list) and len(r) == len(data["head"]) for r in data["rows"]):
                 raise OverviewError("each row needs as many cells as the head")
-            return Table(tuple(self.prose(h) for h in data["head"]),
-                         tuple(tuple(self.prose(c) for c in r) for r in data["rows"]))
+            return Table(tuple(self.prose(h, "head") for h in data["head"]),
+                         tuple(tuple(self.prose(c, "cell") for c in r) for r in data["rows"]))
         if kind == "picture":
             if "draw" in data:
                 if "file" in data:
@@ -1552,7 +1562,7 @@ class Reader:
             else:
                 table(data, "picture", {"type": str, "file": str, "caption": str, "alt": str},
                       {"half": bool, "width": int, "produced_by": str})
-            caption = self.prose(data["caption"])
+            caption = self.prose(data["caption"], "caption")
             if not caption.strip():
                 raise OverviewError("'caption' must not be empty")
             picture = self.drawn(data) if "draw" in data else self.image(data, "")
@@ -1561,7 +1571,7 @@ class Reader:
             table(data, "fold", {"type": str, "summary": str, "body": list}, {})
             if not data["body"]:
                 raise OverviewError("empty fold")
-            return Fold(self.prose(data["summary"]), self.body(data["body"]))
+            return Fold(self.prose(data["summary"], "summary"), self.body(data["body"]))
         if kind == "flow":
             table(data, "flow", {"type": str, "steps": list}, {"row": bool})
             if not data["steps"]:
@@ -1575,7 +1585,7 @@ class Reader:
                 images = []
                 for i in step.get("images", []):
                     table(i, "image", {"file": str, "alt": str}, {"label": str, "produced_by": str})
-                    images.append(self.image(i, self.prose(i.get("label", ""))))
+                    images.append(self.image(i, self.prose(i.get("label", ""), "label")))
                 said = self.required(step["text"], "step")
                 if row:
                     if (count := count_words(" ".join(map(bare, (said, *(i.label for i in images)))))) > BOX_WORDS:
@@ -1749,7 +1759,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
     for key in ("title", "lead"):
         r = reader(f"[overview] {key}")
         template = head.get(key, "")
-        heads[key] = bare(r.prose(template))
+        heads[key] = bare(r.prose(template, key))
         if PLACEHOLDER.search(template):
             r.problem("no placeholders here: no stored hash would mark a changed value")
         problems += r.problems + forbidden(r.at, heads[key], patterns)
@@ -1794,8 +1804,8 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
                 problems.append(f"{at}: {e}")
 
         r = reader(at)
-        heading = r.prose(s["title"])
-        note = r.prose(s.get("note", ""))
+        heading = r.prose(s["title"], "title")
+        note = r.prose(s.get("note", ""), "note")
         body = (Text(r.paragraphs(s["text"]), ""),) if s.get("text", "").strip() else ()
         body += r.body(s.get("body", []))
         used.update(r.names)
@@ -2003,7 +2013,7 @@ title = "Closer than the plan"
 type = "compare"                    # our value beside another, with the target as a tick
 series = ["This model", "Plan only"]
 better = "lower"
-items = [{ label = "Far edge", value = "model", against = "plan", target = "goal", unit = "mm" }]
+items = [{ label = "Far edge error", value = "model", against = "plan", target = "goal", unit = "mm" }]
 # one series only: series = ["This model"] and items with value and target, no against
 
 # a free section; every open section but the aim needs a picture, chart or flow
@@ -2021,7 +2031,7 @@ HELP = """\
 commands:
   check             list every refusal, or every section whose wording to check; writes nothing
   build             check, then write the page
-  confirm SECTION   record that you have checked SECTION's wording against its present numbers
+  confirm SECTION   record that the project's owner has checked SECTION's wording against its present numbers
   example           print a starter plan/overview.toml to copy and edit
 
 files, under the project root (the nearest folder with kit.toml, else the current one):
@@ -2066,7 +2076,7 @@ def command(argv: list[str]) -> int:
         model = resolve(root, a.claude, tuple(a.forbid), draw=a.draw or a.command != "check")
         if a.command == "confirm":
             confirm(root, model, a.section)
-            print(f"confirmed section {a.section}")
+            print(f"recorded that the project's owner has checked the wording of section {a.section}")
             return 0
         if a.command == "build":
             (root / PAGE).write_text(render_html(model), encoding="utf-8")

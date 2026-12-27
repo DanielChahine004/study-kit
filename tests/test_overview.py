@@ -515,7 +515,8 @@ def test_the_page_is_the_shell_with_no_script_or_web_load(tmp_path):
     assert page.startswith("<!doctype html>") and "color-scheme:light" in page
     assert "<header><h1>Look</h1>" in page and "A <b>lead</b> line." in page
     assert "<h2>1. The aim</h2>" in page
-    assert "<script" not in page and 'src="http' not in page and "href=" not in page and "@import" not in page
+    assert "<script" not in page and 'src="http' not in page and "@import" not in page
+    assert re.findall(r'href="([^"]*)"', page) == ["overview.sources.md"]     # the only link: a file beside the page
 
 
 def test_bars_are_in_true_proportion(tmp_path):
@@ -2298,7 +2299,7 @@ def test_tryit_a_dated_section_names_its_source_files_and_the_page_the_full_list
     edge, dose = (page.split(t + "</h2>")[1].split("</section>")[0] for t in ("Far edge", "Dose"))
     assert '<span class="tool">From a.csv</span>' in edge and "b.json" not in edge
     assert '<span class="tool">From b.json</span>' in dose
-    assert "Full list of sources: plan/overview.sources.md" in page.split("</section>")[-1]
+    assert "Full list of sources" in page.split("</section>")[-1]
 
 
 def test_tryit_a_map_names_its_source_on_the_page_and_in_the_sources_file(tmp_path):
@@ -2473,3 +2474,59 @@ def test_tryit_a_shown_measure_reads_as_a_sentence(tmp_path):
     out = run(repo, "check").stdout.splitlines()
     assert 'measure "lower dose error" is shown in section "errors"' in out, out
     assert "measure: lower ion-count error: not shown yet" in out
+
+
+# --- build 9, second try-it round -----------------------------------------------------------------
+
+@pytest.mark.parametrize("old, new, field, said", [
+    ('label = "Edge"', 'label = "100 MeV"', "label", "label '100 MeV': typed number '100'"),
+    ('title = "Errors"', 'title = "Errors 7"', "title", "title 'Errors 7': typed number '7'"),
+    ('series = ["ours", "theirs"]', 'series = ["ours 7", "theirs"]', "series name", "series name 'ours 7': typed number '7'")])
+def test_tryit_a_typed_number_names_its_field(tmp_path, old, new, field, said):
+    (line,) = refused(compared(tmp_path, sub(old, new, COMPARE)))
+    assert line == f"section dose: {said}: add a [values] entry and write {{name}} in the {field}"
+
+
+def test_tryit_a_typed_number_in_a_section_title_names_the_title(tmp_path):
+    (line,) = refused(project(tmp_path, sub('"Far edge"', '"Far edge 1"')))
+    assert line == ("section edge: title 'Far edge 1': typed number '1': add a [values] entry and write {name} "
+                    "in the title")
+
+
+def test_tryit_a_typed_number_in_the_page_title_offers_no_placeholder(tmp_path):
+    (line,) = refused(project(tmp_path, sub('"Edge study"', '"Edge study 2"')))
+    assert line.startswith("[overview] title: typed number '2': ") and "{name}" not in line
+    assert "takes no placeholder" in line
+
+
+def test_tryit_the_full_list_is_a_link_beside_the_page(tmp_path):
+    repo = project(tmp_path)
+    page = built(repo)
+    (href,) = re.findall(r'Full list of sources: <a href="([^"]*)">', page)
+    assert href == "overview.sources.md" and (repo / "plan" / href).is_file()
+    assert words(repo)["dose"] == 2 + 6 + 4
+
+
+def test_tryit_help_and_confirm_name_the_projects_owner(tmp_path):
+    (line,) = [l for l in run(tmp_path, "--help").stdout.splitlines() if l.strip().startswith("confirm SECTION ")]
+    assert "the project's owner" in line
+    r = run(project(tmp_path), "confirm", "edge")
+    assert r.returncode == 0 and "the project's owner" in r.stdout, r.stdout + r.stderr
+
+
+def test_tryit_log_axis_labels_are_the_size_of_the_row_values(tmp_path):
+    page = built(compared(tmp_path, LOG, DECADES))
+    row = float(re.search(r"\.cr\{[^}]*font-size:([\d.]+)px", page).group(1))
+    width = float(re.search(r"\.lx\{[^}]*max-width:([\d.]+)px", page).group(1))     # the drawing's own width is 300
+    label = float(re.search(r"\.lx text\{font-size:([\d.]+)px", page).group(1))
+    assert abs(label * width / 300 - row) < 0.1
+
+
+def test_tryit_log_axis_over_many_decades_keeps_its_labels_apart(tmp_path):
+    values = 'a = { cite = "x", value = "1" }\nb = { cite = "x", value = "100000000" }\nc = { cite = "x", value = "10" }\n'
+    page = built(compared(tmp_path, LOG, values))
+    assert page.count("<text") <= 7          # eight decades: a label of 10^n needs a seventh of the axis
+
+
+def test_tryit_the_example_row_is_labelled_as_an_error(tmp_path):
+    assert 'label = "Far edge error"' in run(tmp_path, "example").stdout

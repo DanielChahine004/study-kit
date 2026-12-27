@@ -4,6 +4,7 @@ import html
 import math
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 from studykit.overview import (Bar, Bars, Block, CITED, Compare, CompareRow, END_SUP, SUP, Flow, Fold, Form, Grid,
                                Image, Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, SOURCES, Value, bare,
@@ -29,7 +30,7 @@ h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:
 .tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.g .tl{margin-right:48px}.tl.lower{text-align:left}
 .hm{display:block;width:100%;max-height:420px;margin:4px 0}.lg{display:flex;gap:6px;align-items:center;font-size:12px}
 .lg i{display:block;flex:1;max-width:220px;height:10px}.ax{font-size:11.5px;color:#555}
-.lx{display:block;width:100%}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
+.lx{display:block;width:100%;max-width:252px;overflow:visible}.lx text{font-size:14.9px}.lx tspan{font-size:10.5px}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
 img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
 .pair img{width:100%;max-width:146px}
 summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
@@ -127,14 +128,14 @@ def log_axis(r: CompareRow, colours: tuple[str, str]) -> str:
     """A row of a compare as dots on decade ticks (300 wide, 10 free at each end), its numbers under them."""
     first, last = r.decades
     x = lambda percent: f"{10 + 2.8 * percent:.1f}"
-    step = math.ceil((last - first) / 8)                  # at most nine labels
+    step = math.ceil((last - first) / 6)                  # at most seven labels, so that none touch
     out = ['<line x1="10" y1="24" x2="290" y2="24" stroke="#999"/>']
     for d in range(first, last + 1):
         at = x(100 * (d - first) / (last - first))
         out.append(f'<line x1="{at}" y1="21" x2="{at}" y2="27" stroke="#999"/>')
         if not (d - first) % step:
             power = str(d).replace("-", "\u2212")
-            out.append(f'<text x="{at}" y="37" font-size="10" text-anchor="middle" fill="#555">10'
+            out.append(f'<text x="{at}" y="40" font-size="10" text-anchor="middle" fill="#555">10'
                        f'<tspan baseline-shift="super" font-size="7">{power}</tspan></text>')
     if r.target is not None:
         at = x(r.target.percent)
@@ -144,7 +145,7 @@ def log_axis(r: CompareRow, colours: tuple[str, str]) -> str:
         out.append(f'<circle cx="{x(bar.percent)}" cy="{y}" r="4" fill="{colour}"/>')
     said = "".join(f'<span><i style="background:{colour}"></i>{esc(bar.shown)}</span> '
                    for bar, colour in drawn)
-    return f'<svg class="lx" viewBox="0 0 300 40">{"".join(out)}</svg><div class="pt">{said}</div>'
+    return f'<svg class="lx" viewBox="0 0 300 44">{"".join(out)}</svg><div class="pt">{said}</div>'
 
 
 def render_compare(c: Compare, legend: bool, measure: bool) -> str:
@@ -388,7 +389,8 @@ def render_html(model: Model) -> str:
             f'content="width=device-width,initial-scale=1">\n<title>{title}</title><style>{CSS}</style></head><body><main>\n'
             f"{headline(model)}\n{top}\n"
             + (f'<div class="wide">\n{wide}\n</div>' if wide else "")
-            + f'<p class="d"><span class="{TOOL}">Full list of sources: {SOURCES}</span></p></main></body></html>\n')
+            + f'<p class="d"><span class="{TOOL}">Full list of sources: <a href="{Path(SOURCES).name}">{SOURCES}</a></span></p>'
+            "</main></body></html>\n")
 
 
 def one_line(text: str) -> str:
