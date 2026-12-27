@@ -743,14 +743,15 @@ def test_names_with_digits_are_accepted_as_terms(tmp_path):
 
 def test_check_and_build_list_each_measure_with_its_blocks(tmp_path):
     repo = project(tmp_path)
-    want = ["measure: lower edge error (mm): edge", "measure: lower dose error: dose",
-            "measure: lower ion-count error: not shown yet"]
+    want = ['measure "lower edge error (mm)" is shown in section "edge"',
+            'measure "lower dose error" is shown in section "dose"', "measure: lower ion-count error: not shown yet"]
     for command in ("check", "build"):
         r = run(repo, command)
         assert r.returncode == 0, r.stderr
-        assert [l for l in r.stdout.splitlines() if l.startswith("measure: ")] == want
+        assert [l for l in r.stdout.splitlines() if l.startswith(("measure: ", 'measure "'))] == want
     sources = (repo / "plan/overview.sources.md").read_text()
-    assert all("- " + w.removeprefix("measure: ") in sources for w in want)
+    listed = ["lower edge error (mm): edge", "lower dose error: dose", "lower ion-count error: not shown yet"]
+    assert all("- " + w in sources for w in listed)
     assert "not shown yet" not in (repo / "plan/overview.html").read_text()
 
 
@@ -2287,3 +2288,188 @@ def test_draw_a_script_that_writes_the_toml_still_fails(tmp_path):
     element = sub('["results/d.json"]', '["results/d.json", "plan/overview.toml"]', DRAWN)
     r = run(drawing(tmp_path, script, element), "build")
     assert r.returncode == 1 and "changed" in r.stderr and "plan/overview.toml" in r.stderr, r.stderr
+
+
+# --- build 9: fixes from the first try-it round -----------------------------------------------------
+
+def test_tryit_a_dated_section_names_its_source_files_and_the_page_the_full_list(tmp_path):
+    repo = project(tmp_path)
+    page = built(repo)
+    edge, dose = (page.split(t + "</h2>")[1].split("</section>")[0] for t in ("Far edge", "Dose"))
+    assert '<span class="tool">From a.csv</span>' in edge and "b.json" not in edge
+    assert '<span class="tool">From b.json</span>' in dose
+    assert "Full list of sources: plan/overview.sources.md" in page.split("</section>")[-1]
+
+
+def test_tryit_a_map_names_its_source_on_the_page_and_in_the_sources_file(tmp_path):
+    repo = mapped(tmp_path, grid())
+    assert '<span class="tool">From b.json, m.json</span>' in built(repo)
+    text = (repo / "plan/overview.sources.md").read_text()
+    assert "results/m.json" in text.split("## dose")[1]
+
+
+def test_tryit_a_source_line_is_not_counted(tmp_path):
+    # the dose section: heading number and "Dose" (2), "The dose error is 2.6 percent." (6), boxes "scan", "1. fit",
+    # "map" (4); the source line is the tool's
+    assert words(project(tmp_path))["dose"] == 2 + 6 + 4
+
+
+def test_tryit_a_measure_row_with_no_target_says_so(tmp_path):
+    element = sub(', target = "c"', "", COMPARE)
+    page = built(compared(tmp_path, element))
+    assert page.count('<span class="tool">no target set</span>') == 1
+
+
+def test_tryit_grouped_measure_bars_say_which_column_has_no_target(tmp_path):
+    values = 'goal = { cite = "x", value = "4" }\ng = { cite = "x", value = "1" }\n'
+    chart = ('[[section.body]]\ntype = "bars"\nmeasures = [{ title = "A", target = "goal" }, { title = "B" }]\n'
+             'items = [{ label = "Ours", values = ["g", "g"], colour = "pet" }]\n')
+    toml = sub(OLD, OLD + "\n" + values, body(chart))
+    toml = sub('not_shown = ["ion-count"]', 'not_shown = ["ion-count"]\ncolours = { pet = "red" }', toml)
+    page = built(project(tmp_path, toml))
+    assert page.count('<span class="tool">no target set</span>') == 1
+    assert page.count('<span class="tool">target</span>') == 1
+
+
+def test_tryit_a_measure_chart_with_no_target_says_so(tmp_path):
+    page = built(paper(tmp_path, PAPER_LOOK, BAR_FACTS))
+    assert page.count('<span class="tool">no target set</span>') == 1
+
+
+def test_tryit_the_unconfirmed_badge_is_reworded(tmp_path):
+    page = built(project(tmp_path))
+    assert page.count('<span class="check">Wording not yet confirmed by the project\'s owner</span>') == 3
+    assert "check the wording" not in page
+
+
+def test_tryit_a_grid_shows_its_alt_as_a_caption_once(tmp_path):
+    page = built(mapped(tmp_path, grid()))
+    assert '<p class="s">a map</p>' in page
+    (tmp_path / "two").mkdir()
+    twice = sub('title = "Dose"', 'title = "A map"', body(grid()))
+    page = built(project(tmp_path / "two", twice, {"results/m.json": "[[1, 2]]"}))
+    assert '<p class="s">a map</p>' not in page and "A map</h2>" in page
+
+
+EXAMPLE_CLAUDE = """## Objective
+Objective: predict the far edge within 1 mm.
+Measures: far edge error.
+"""
+
+
+def test_tryit_the_printed_example_passes_check(tmp_path):
+    out = run(tmp_path, "example")
+    assert out.returncode == 0, out.stderr
+    assert "#" in out.stdout and 'type = "compare"' in out.stdout and 'type = "flow"' in out.stdout
+    repo = project(tmp_path, out.stdout, {"results/edge.csv": "case,edge_mm\nmodel,0.6\nplan,2.4\n"},
+                   claude=EXAMPLE_CLAUDE)
+    r = run(repo, "check")
+    assert r.returncode == 0, r.stderr
+    assert 'measure "far edge error" is shown in section "edge"' in r.stdout.splitlines()
+
+
+def test_tryit_a_missing_plan_names_the_starter(tmp_path):
+    repo = project(tmp_path)
+    (repo / "plan/overview.toml").unlink()
+    (line,) = refused(repo)
+    assert "python -m studykit overview example" in line
+
+
+def test_tryit_help_says_each_command_and_the_files(tmp_path):
+    r = run(tmp_path, "--help")
+    assert r.returncode == 0
+    lines = r.stdout.splitlines()
+    for name in ("check", "build", "confirm SECTION", "example"):
+        assert any(l.strip().startswith(name + " ") for l in lines), (name, r.stdout)
+    for said in ("plan/overview.toml", "plan/overview.html", "plan/overview.sources.md", "--claude", "## Objective"):
+        assert said in r.stdout
+
+
+@pytest.mark.parametrize("old, new, allowed", [
+    ('column = "edge"', 'column = "edge", minus = "x"', "file, column, where, tag, rows, format, text"),
+    ('title = "Far edge"', 'title = "Far edge"\ncolor = "x"',
+     "id, title, kind, measure, values_hash, objective_hash, place, note, text, body")])
+def test_tryit_an_unknown_key_lists_the_allowed_ones(tmp_path, old, new, allowed):
+    lines = refused(project(tmp_path, sub(old, new)))
+    assert any("unknown key" in l and f"(allowed here: {allowed})" in l for l in lines), lines
+
+
+@pytest.mark.parametrize("new", ['edge = { minus = ["dose", "old"] }',
+                                 'edge = { minus = "a" }\nedge_two = { minus = "b" }'])
+def test_tryit_arithmetic_is_said_once_not_to_exist(tmp_path, new):
+    old = next(l for l in TOML.splitlines() if l.startswith("edge = "))
+    lines = refused(project(tmp_path, sub(old, new)))
+    said = "the tool does no arithmetic: save a derived number to a tracked results file"
+    assert "\n".join(lines).count(said) == 1, lines
+
+
+def test_tryit_bars_take_a_target_from_the_objective(tmp_path):
+    values = 'goal = { objective = "2 mm" }\n'
+    element = sub('format = ".1f"\n', 'format = ".1f"\ntarget = "goal"\n', BARS)
+    repo = look(tmp_path, element, sub("[values]\n", "[values]\n" + values, LOOK))
+    (repo / "CLAUDE.md").write_text(sub("Done: never.", "Constraints: error 2 mm.\nDone: never.", CLAUDE))
+    page = built(repo)
+    # pet 0.25 and plan 1.0 against the 2 mm target, the longest quantity
+    assert widths(page) == ["12.5", "50.0"]
+    assert page.count('<b style="left:100.0%"></b>') == 2
+    assert '<span class="tool">target</span> 2 mm' in page
+
+
+def test_tryit_grouped_bars_take_a_target_per_measure(tmp_path):
+    values = 'goal = { cite = "x", value = "4 mm" }\n'
+    element = sub('top = ["plan", "big"] }', 'target = "goal" }', GROUPED)
+    page = built(look(tmp_path, element, sub("[values]\n", "[values]\n" + values, LOOK)))
+    assert widths(page)[0] == "6.2" and '<b style="left:100.0%"></b>' in page        # 0.25 of 4
+    assert '<span class="tool">target</span> <span title="x">4</span> mm' in page
+    assert "no target set" not in page                               # only a measure's charts say so
+
+
+@pytest.mark.parametrize("old, new, said", [
+    ('unit = " mm"', 'unit = " cm"\ntarget = "goal"', "different units"),
+    ('unit = " mm"', 'unit = " mm"\ntop = "pet"\ntarget = "goal"', "above the top")])
+def test_tryit_bad_bar_targets_are_refused(tmp_path, old, new, said):
+    values = 'goal = { cite = "x", value = "2 mm" }\n'
+    lines = refused(look(tmp_path, sub(old, new, BARS), sub("[values]\n", "[values]\n" + values, LOOK)))
+    assert any(said in l for l in lines), lines
+
+
+ONE = sub('series = ["ours", "theirs"]', 'series = ["ours"]', sub(', against = "b"', "", COMPARE))
+
+
+def test_tryit_compare_one_series_against_its_target(tmp_path):
+    page = built(compared(tmp_path, ONE))
+    assert widths(page) == ["50.0"] and 'style="left:100.0%"' in page        # 1 of the target 2
+    assert "theirs" not in page
+
+
+def test_tryit_compare_one_series_on_a_log_axis(tmp_path):
+    page = built(compared(tmp_path, ONE + 'axis = "log"\n'))
+    assert page.count("<circle") == 1
+
+
+@pytest.mark.parametrize("old, new, said", [
+    (', target = "c"', "", "needs a 'target'"),
+    ('series = ["ours"]', 'series = ["ours", "theirs"]', "no 'against'")])
+def test_tryit_compare_without_against_refusals(tmp_path, old, new, said):
+    lines = refused(compared(tmp_path, sub(old, new, ONE)))
+    assert any(said in l for l in lines), lines
+
+
+def test_tryit_a_bar_given_a_quantity_says_how_to_write_it(tmp_path):
+    values = 'goal = { cite = "x", value = "1 mm" }\n'
+    element = sub('value = "plan"', 'value = "goal"', BARS)
+    lines = refused(look(tmp_path, element, sub("[values]\n", "[values]\n" + values, LOOK)))
+    assert any("a bar needs a number from zero up" in l and 'target = "goal"' in l
+               and '{objective = "1 mm"}' in l for l in lines), lines
+
+
+def test_tryit_a_quote_that_is_not_whole_says_how_to_write_it(tmp_path):
+    (line,) = [l for l in refused(quoting(tmp_path, "0.9 mm")) if "whole quantity" in l]
+    assert '{objective = "1 mm"}' in line and "with its unit" in line
+
+
+def test_tryit_a_shown_measure_reads_as_a_sentence(tmp_path):
+    repo = project(tmp_path, sub('id = "dose"', 'id = "errors"'))
+    out = run(repo, "check").stdout.splitlines()
+    assert 'measure "lower dose error" is shown in section "errors"' in out, out
+    assert "measure: lower ion-count error: not shown yet" in out

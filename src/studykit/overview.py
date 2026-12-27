@@ -2,10 +2,11 @@ r"""A project's one-page overview, built so that no number is typed and changed 
 
     python -m studykit overview check|build [--claude FILE] [--forbid REGEX ...] [--draw]
     python -m studykit overview confirm SECTION [the same options]
+    python -m studykit overview example        print a starter plan/overview.toml
 
 `check` lists every refusal (exit 1) or every block whose wording to check (exit 0). Both `check` and
-`build` print each measure of the Objective with the ids of the blocks that claim it, "not shown yet" or
-"NO BLOCK"; plan/overview.sources.md holds the same list. Both also print "typed by hand: N" and each
+`build` print each measure of the Objective, as `measure "NAME" is shown in section "ID"`, or with "not shown
+yet" or "NO BLOCK"; plan/overview.sources.md holds the same list. Both also print "typed by hand: N" and each
 `cite` and `date` entry (name, value, cite), the values no file, fact or Objective backs; sources.md opens with
 them, then the values quoted "from the Objective". Under each section it names each value's kind: paper fact,
 result-file row, from the Objective, cited (typed by hand) or date. `build` also writes plan/overview.html and plan/overview.sources.md. `confirm SECTION` stores that section's current hashes
@@ -44,14 +45,15 @@ plan/overview.toml:
 
     [[section.body]]                   # ordered elements (a section needs `text`, `body` or both)
     type = "text"                      # text; style = "small" | "sub" | "heading" | "rail"
-    type = "bars"                      # title, unit, format, top; items = [{ label, value, colour }]
-    type = "bars"                      # grouped: measures = [{ title, unit, format, top }], head = true,
+    type = "bars"                      # title, unit, format, top, target; items = [{ label, value, colour }]
+    type = "bars"                      # grouped: measures = [{ title, unit, format, top, target }], head = true,
                                        #   items = [{ label, values = [..], colour }]
     type = "table"                     # head = [..], rows = [[..], ..]
     type = "picture"                   # file, caption, alt; half = true, width = 460, produced_by = "x.py"
     type = "fold"                      # summary; body = the nested elements ([[section.body.body]])
     type = "compare"                   # series = [ours, theirs], items = [{ label, value, against, target?,
-                                       #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher". Each
+                                       #   unit? }], title?, colours = [two keys]?, better = "lower"|"higher". Or
+                                       #   series = [ours], each item with a target and no `against`. Each
                                        #   row is one quantity, on its own scale; its values share one unit (set
                                        #   unit where some carry none; a "%" format counts the cell times 100).
                                        #   axis = "log": dots on decade ticks, values above zero
@@ -66,6 +68,11 @@ plan/overview.toml:
                                        #   row = true: the model at a glance, 3 to 6 boxes side by side (a column
                                        #   on a phone), at most 8 words (its picture's label among them) and one
                                        #   picture each
+
+A bars `target` names one entry, which may carry its unit (the chart's unit): a tick on each bar and "target X"
+under them. In a measure section, a compare row or a bar chart without a target says "no target set". A map's
+alt text is also its visible caption, unless the section already shows that text. Under "results saved DATE" a
+section names its source files, and the page ends by naming plan/overview.sources.md.
 
 In any text, `**bold**`, `*italic*`, and lines all starting "- " make a list. `value` and `values` name
 [values] entries; a bar's length is its number over `top` (an entry name or a list of names, their maximum
@@ -106,8 +113,9 @@ not refused.
 A page shows at most 550 visible words of the writer's (kit.toml `[overview] word_cap` may only lower that): the
 words outside folds plus each fold's summary, a word being `\w[\w.,'-]*`, split where "," or "_" joins letters
 and where hyphens join three or more parts; the <text> of a shown SVG picture included; not style, script, title or
-alt text, nor what the tool adds by itself (the "results saved DATE" line with any "(uncommitted changes)", and the
-"check the wording" badges). `check` and `build` print the total and each section's count.
+alt text (a map's alt is counted: it shows as its caption), nor what the tool adds by itself (the "results saved
+DATE" line with any "(uncommitted changes)", the source file lines, "target", "no target set" and the wording
+badges). `check` and `build` print the total and each section's count.
 
 A picture may instead say `draw = "scripts/fig.py"` and `data = ["results/a.json"]`, with `format = "png"` (the
 default) or "svg": `build` and `confirm` run that tracked script, with the running Python and without a shell, as
@@ -182,6 +190,7 @@ from studykit import config
 
 SectionId = NewType("SectionId", str)
 EntryName = NewType("EntryName", str)
+NO_ARITHMETIC = "the tool does no arithmetic: save a derived number to a tracked results file"
 Hash = NewType("Hash", str)          # first 16 hex digits of a SHA-256
 RelPath = NewType("RelPath", str)    # relative to the project root
 Colour = NewType("Colour", str)      # a validated CSS colour
@@ -257,7 +266,7 @@ PAYLOAD = re.compile(r'src="data:image/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]*"'
 class OverviewError(Exception):
     """What refuses a build: one line per problem, each naming the section, the entry and the cause."""
 
-    def __init__(self, *problems: str, coverage: tuple[str, ...] = (), typed: tuple["Value", ...] | None = None,
+    def __init__(self, *problems: str, coverage: tuple["Coverage", ...] = (), typed: tuple["Value", ...] | None = None,
                  terms: tuple[str, ...] = (), words: tuple[tuple[str, int], ...] = (), cap: Words = WORD_CAP):
         super().__init__("\n".join(problems))
         self.problems = problems
@@ -315,6 +324,7 @@ class Bars:
     grouped: bool
     head: bool
     rows: tuple[BarRow, ...]
+    targets: tuple[Bar | None, ...]   # one per measure; None where it has none
 
 
 @dataclass(frozen=True)
@@ -354,7 +364,7 @@ class CompareRow:
     label: str
     unit: str                        # said once for the row; "" where the values have none
     ours: Bar
-    other: Bar
+    other: Bar | None                 # None where the compare has one series
     target: Bar | None
     decades: tuple[int, int] | None = None     # a log axis from 10^first to 10^last; None where bars are drawn
 
@@ -363,7 +373,7 @@ class CompareRow:
 class Compare:
     """Our value beside another's, row by row, each row on its own scale."""
     title: str
-    series: tuple[str, str]
+    series: tuple[str, ...]           # ours, and what it is compared with where there is one
     colours: tuple[Colour, Colour]
     better: Better
     rows: tuple[CompareRow, ...]
@@ -410,6 +420,27 @@ class Section:
     objective_hash: Hash | None
     marks: tuple[str, ...]
     objective_uncommitted: bool      # it quotes an Objective that has uncommitted changes
+    sources: tuple[str, ...]         # the names of the files its values and pictures come from
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """A measure of the Objective and the sections that claim it."""
+    measure: str
+    sections: tuple[SectionId, ...]
+    listed: bool                     # named in not_shown
+
+    def source_line(self) -> str:
+        """As plan/overview.sources.md lists it."""
+        said = ", ".join(self.sections) or ("not shown yet" if self.listed else "NO BLOCK")
+        return f"{self.measure}: {said}"
+
+    def printed_line(self) -> str:
+        """As `check` and `build` print it: a section id must not read as a failure."""
+        if not self.sections:
+            return f"measure: {self.source_line()}"
+        word = "section" if len(self.sections) == 1 else "sections"
+        return f'measure "{self.measure}" is shown in {word} ' + ", ".join(f'"{s}"' for s in self.sections)
 
 
 @dataclass(frozen=True)
@@ -419,7 +450,7 @@ class Model:
     lead: str
     sections: tuple[Section, ...]
     values: dict[EntryName, Value]
-    coverage: tuple[str, ...]        # "measure: blocks that claim it" lines
+    coverage: tuple[Coverage, ...]
     typed: tuple[Value, ...]         # the cite and date entries
     quoted: tuple[Value, ...]        # the objective entries
     terms: tuple[str, ...]           # the accepted terms
@@ -471,7 +502,8 @@ def table(data: object, what: str, required: dict[str, type], optional: dict[str
     """`data` if it is a table with exactly these keys and types; OverviewError naming `what` otherwise."""
     if not isinstance(data, dict):
         raise OverviewError(f"{what}: must be a table")
-    bad = [f"{what}: unknown key {k!r}" for k in data if k not in required and k not in optional]
+    allowed = ", ".join([*required, *optional])
+    bad = [f"{what}: unknown key {k!r} (allowed here: {allowed})" for k in data if k not in required and k not in optional]
     bad += [f"{what}: no {k!r}" for k in required if k not in data]
     bad += [f"{what}: {k!r} must be a {t.__name__}" for k, t in {**required, **optional}.items()
             if k in data and not isinstance(data[k], t)]
@@ -773,8 +805,17 @@ def quoted(name: EntryName, text: str, objective: str) -> Value:
         raise OverviewError(f"objective {text!r}: quote one number with an optional unit")
     has_unit = bool(ONE_NUMBER.fullmatch(number)["unit"])
     if not any(whole(objective[:m.start()], objective[m.end():], has_unit) for m in re.finditer(re.escape(text), objective)):
-        raise OverviewError(f"objective {text!r} does not stand in the Objective section as a whole quantity")
+        raise OverviewError(f"objective {text!r} does not stand in the Objective section as a whole quantity: quote the "
+                            f'whole quantity with its unit as it stands there, such as {{objective = "1 mm"}}')
     return Value(name, text, "the Objective", (), number=numeric(text), form="objective")
+
+
+def computes(entry: object) -> bool:
+    """Whether a [values] entry holds a key no form has, or none of the forms: a try at computing a number."""
+    known = {"fact", "file", "cite", "date", "range", "objective",
+             "column", "where", "tag", "rows", "format", "text", "value", "style"}
+    return isinstance(entry, dict) and (not set(entry) <= known or not set(entry) & {"fact", "file", "cite", "date",
+                                                                                    "range", "objective"})
 
 
 def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict, objective: str,
@@ -1048,6 +1089,7 @@ class Reader:
         self.drawings = drawings
         self.together: list[RelPath] = []                 # data of a shared drawing call: dirty-checked, not dated
         self.files: list[RelPath] = []                    # files read besides the entries': dated with them
+        self.shown_files: list[RelPath] = []              # picture, map and drawing data files, named under the date
         self.undrawn = False                              # a drawn picture was left out, so no hash to compare
         self.failed, self.terms, self.colours, self.patterns = failed, terms, colours, patterns
         self.problems: list[str] = []
@@ -1126,6 +1168,7 @@ class Reader:
         uri, inside = self.embed(raw, path.suffix.lower(), rel)
         alt = self.alt(data, rel)
         self.cited.add((f"file {rel}", hashlib.sha256(raw).hexdigest()[:16]))
+        self.shown_files.append(RelPath(rel))
         self.pictures.append(f"picture `{rel}`" + (f", produced by `{maker}`" if maker else ""))
         return Image(uri, alt, label, inside)
 
@@ -1186,6 +1229,7 @@ class Reader:
             project_file(self.root, source, "data file")
         alt = self.alt(data, rel)
         self.files += [RelPath(rel), *map(RelPath, sources)]
+        self.shown_files += map(RelPath, sources)
         self.together += self.drawings.data.get((rel, name is not None), [])
         self.pictures.append(f"picture drawn by `{rel}`" + (f" ({name})" if name else "") + " from " + ", ".join(f"`{n}`" for n in sources)
                              + " (numbers inside it are not checked)")
@@ -1204,7 +1248,9 @@ class Reader:
         if value is None:
             return None
         if value.number is None or value.number < 0:
-            raise OverviewError(f"entry {name} is {bare(value.text)!r}: a bar needs a number from zero up")
+            raise OverviewError(f"entry {name} is {bare(value.text)!r}: a bar needs a number from zero up; save the bare "
+                                f'number in a results file and write unit = " mm" on the chart; a quantity with its unit, '
+                                f'such as goal = {{objective = "1 mm"}}, goes in the chart\'s target = "goal"')
         return value.number, value
 
     def scale(self, top: object, names: list[str]) -> float | None:
@@ -1227,10 +1273,10 @@ class Reader:
 
     def bars(self, data: dict) -> Bars | None:
         grouped = "measures" in data
-        single = {"title": str, "unit": str, "format": str, "top": object}
+        single = {"title": str, "unit": str, "format": str, "top": object, "target": str}
         if grouped:
             table(data, "bars", {"type": str, "measures": list, "items": list}, {"head": bool})
-            measures_ = [table(m, "measure", {"title": str}, {"unit": str, "format": str, "top": object})
+            measures_ = [table(m, "measure", {"title": str}, {"unit": str, "format": str, "top": object, "target": str})
                          for m in data["measures"]]
         else:
             table(data, "bars", {"type": str, "items": list}, single)
@@ -1242,14 +1288,21 @@ class Reader:
         names = [i["values"] if grouped else [i["value"]] for i in items]
         if any(len(n) != len(measures_) or not all(isinstance(x, str) for x in n) for n in names):
             raise OverviewError("each item needs one entry name per measure")
-        columns = []
+        columns, goals = [], []
         for k, m in enumerate(measures_):
             title, unit = self.prose(m.get("title", "")), self.prose(m.get("unit", ""))
             spec = m.get("format")
             if spec is not None:
                 check_format(spec)
             top = self.scale(m.get("top"), [n[k] for n in names]) if names else None
+            goal = self.bar_target(m["target"], bare(unit), spec) if "target" in m and names else None
+            if goal is not None and top is not None:
+                if "top" not in m:
+                    top = max(top, goal[0])
+                elif goal[0] > top:
+                    raise OverviewError(f"entry {m['target']} = {bare(goal[1])} is above the top {top:g}")
             columns.append((title, unit, spec, top))
+            goals.append(goal)
         rows = []
         for item, given in zip(items, names):
             if item["colour"] not in self.colours:
@@ -1273,7 +1326,22 @@ class Reader:
                 self.texts.append(text + bare(unit))
                 cells.append(Bar(cite_mark(text, value) + unit, Percent(100 * number / top if top else 0.0)))
             rows.append(BarRow(self.prose(item["label"]), self.colours[item["colour"]], tuple(cells)))
-        return Bars(tuple(c[0] for c in columns), grouped, data.get("head", False), tuple(rows))
+        targets = tuple(None if g is None or c[3] is None else
+                        Bar(g[1] + c[1], Percent(100 * g[0] / c[3] if c[3] else 0.0)) for g, c in zip(goals, columns))
+        return Bars(tuple(c[0] for c in columns), grouped, data.get("head", False), tuple(rows), targets)
+
+    def bar_target(self, name: str, unit: str, spec: str | None) -> tuple[float, str] | None:
+        """(its place on the chart's scale, the number as shown) of a chart's target, in the chart's unit."""
+        got = self.quantity(name)
+        if got is None:
+            return None
+        number, own, said, value = got
+        if own and own != unit.strip() and not (own == "%" and (spec or "").endswith("%")):
+            raise OverviewError(f"target {name} and the chart hold different units: {own} and {unit.strip() or 'none'} "
+                                f'(write unit = " {own}" on the chart if its bars are in {own})')
+        if (spec or "").endswith("%"):                  # the bars' cells hold fractions
+            number /= 100
+        return number, cite_mark(said, value)
 
     # --- compare
 
@@ -1307,8 +1375,11 @@ class Reader:
             raise OverviewError(f"axis {axis!r} is not linear or log")
         if better not in ("", "lower", "higher"):
             raise OverviewError(f"better {better!r} is not lower or higher")
-        if len(data["series"]) != 2:
-            raise OverviewError("'series' is two names: ours, then what it is compared with")
+        alone = len(data["series"]) == 1
+        two = ("'series' is two names: ours, then what it is compared with (or ours alone, where no row has "
+               "'against' and each row has a 'target')")
+        if len(data["series"]) not in (1, 2) or (alone and any(isinstance(i, dict) and "against" in i for i in data["items"])):
+            raise OverviewError(two)
         keys = data.get("colours")
         if keys is not None and (len(keys) != 2 or not all(isinstance(k, str) and k in self.colours for k in keys)):
             raise OverviewError(f"'colours' is two keys of [overview] colours, not {keys!r}")
@@ -1317,7 +1388,11 @@ class Reader:
             raise OverviewError("no items")
         found = []
         for item in data["items"]:
-            table(item, "item", {"label": str, "value": str, "against": str}, {"target": str, "unit": str})
+            table(item, "item", {"label": str, "value": str}, {"against": str, "target": str, "unit": str})
+            if alone and "target" not in item:
+                raise OverviewError("a row without 'against' needs a 'target'")
+            if not alone and "against" not in item:
+                raise OverviewError("a row has no 'against': give one, or name one series only and give each row a 'target'")
             given = [self.quantity(item[k]) if k in item else None for k in ("value", "against", "target")]
             label, unit = self.required(item["label"], "label"), self.prose(item.get("unit", ""))
             units = dict.fromkeys(u for u in (bare(unit), *(q[1] for q in given if q)) if u)
@@ -1329,7 +1404,7 @@ class Reader:
             found.append((label, next(iter(units), ""), given))
         rows = []
         for label, unit, given in found:
-            if given[0] is None or given[1] is None:
+            if given[0] is None or (not alone and given[1] is None) or (alone and given[2] is None):
                 continue                              # the missing entry is already a problem
             numbers = [q[0] for q in given if q]              # a row is one quantity, with its own scale
             decades = None
@@ -1438,6 +1513,7 @@ class Reader:
         alt = self.required(data["alt"], "alt")
         self.cited.add((f"grid {rel}", digest(json.dumps([matrix, down, across]))))
         self.files.append(RelPath(rel))
+        self.shown_files.append(RelPath(rel))
         self.pictures.append(f"grid drawn from `{rel}`")
         words = [self.prose(data.get(k, "")) for k in ("title", "unit")]
         axes = [self.prose(data.get(k, "")) for k in ("xlabel", "ylabel")]
@@ -1596,7 +1672,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
     root = root.resolve()
     plan = root / PLAN
     if not plan.is_file():
-        raise OverviewError(f"no {PLAN} in the project")
+        raise OverviewError(f"no {PLAN} in the project; `python -m studykit overview example` prints a starter")
     try:
         data = tomllib.loads(plan.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as e:
@@ -1646,6 +1722,8 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
             values[name] = resolve_entry(root, name, entry, facts, objective, values)
         except OverviewError as e:
             failed[name] = "; ".join(e.problems)
+    if any(computes(declared[name]) for name in failed):
+        problems.append(f"[values]: {NO_ARITHMETIC}")
 
     found, no_measures = [], True
     if claude_ok:
@@ -1739,12 +1817,14 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
             read = [*(f for e in cited for f in values[e].files), *code, *r.files]
             own = lambda files: [f for f in dict.fromkeys(files) if Path(f).as_posix() != PLAN]      # hashed already
             date = commit_date(root, own(read), own(r.together))
+            shown_files = own([*(f for e in cited for f in values[e].files), *r.shown_files])
+            names = tuple(dict.fromkeys(Path(f).name for f in shown_files))
         except OverviewError as e:
-            date = ""
+            date, names = "", ()
             problems += [f"{at}: {why}" for why in e.problems]
         sections.append(Section(sid, kind, place, heading, note, body, cited, tuple(r.pictures), date,
                                 values_hash, objective_hash, tuple(marks),
-                                objective_dirty and any(values[e].form == "objective" for e in cited)))
+                                objective_dirty and any(values[e].form == "objective" for e in cited), names))
 
     problems += [f"section -: entry {e}: {why}" for e, why in failed.items() if e not in used]
     if aims != 1:
@@ -1755,8 +1835,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
         if m in explained and m in not_shown:
             problems.append(f"measure {m!r}: explained by a section and also listed in not_shown")
 
-    coverage = tuple(f"{m}: " + (", ".join(explained[m]) if m in explained else
-                                 "not shown yet" if m in not_shown else "NO BLOCK") for m in found)
+    coverage = tuple(Coverage(m, tuple(explained.get(m, ())), m in not_shown) for m in found)
     ordered = [values[n] for n in declared if n in values]
     typed = tuple(v for v in ordered if v.form in ("cite", "date"))
     from_objective = tuple(v for v in ordered if v.form == "objective")
@@ -1878,6 +1957,83 @@ def confirm(root: Path, model: Model, section: str) -> None:
     plan.write_bytes(new.encode("utf-8"))
 
 
+# --- the starter and the help ------------------------------------------------------------------
+
+EXAMPLE = """\
+# A starter for plan/overview.toml: a complete page. Replace the names with your own.
+#
+# It reads two things of your project.
+# CLAUDE.md, under "## Objective", these lines:
+#     Objective: predict the far edge within 1 mm.
+#     Measures: far edge error.
+# results/edge.csv, tracked by git, with these rows:
+#     case,edge_mm
+#     model,0.6
+#     plan,2.4
+#
+# No number is typed in a text: each is an entry under [values], written as {name}.
+# The tool does no arithmetic: save a derived number to a tracked results file.
+
+[overview]
+title = "Example: how far off is the edge"
+# lead = "One line under the title."
+
+[values]
+# one row and column of a result file
+model = { file = "results/edge.csv", where = { case = "model" }, column = "edge_mm", format = ".1f" }
+plan = { file = "results/edge.csv", where = { case = "plan" }, column = "edge_mm", format = ".1f" }
+# a quantity quoted from the Objective, whole, with its unit
+goal = { objective = "1 mm" }
+
+# exactly one section of kind "aim"
+[[section]]
+id = "aim"
+kind = "aim"
+title = "The aim"
+text = "Predict the far edge within {goal}."
+
+# one section for each measure of the Objective (or list the measure in [overview] not_shown)
+[[section]]
+id = "edge"
+kind = "measure"
+measure = "far edge error"          # words found in exactly one measure
+title = "Closer than the plan"
+
+[[section.body]]
+type = "compare"                    # our value beside another, with the target as a tick
+series = ["This model", "Plan only"]
+better = "lower"
+items = [{ label = "Far edge", value = "model", against = "plan", target = "goal", unit = "mm" }]
+# one series only: series = ["This model"] and items with value and target, no against
+
+# a free section; every open section but the aim needs a picture, chart or flow
+[[section]]
+id = "method"
+title = "How it works"
+
+[[section.body]]
+type = "flow"
+row = true                          # three to six short boxes side by side
+steps = [{ text = "Read the scan" }, { text = "Fit the model" }, { text = "Report the edge" }]
+"""
+
+HELP = """\
+commands:
+  check             list every refusal, or every section whose wording to check; writes nothing
+  build             check, then write the page
+  confirm SECTION   record that you have checked SECTION's wording against its present numbers
+  example           print a starter plan/overview.toml to copy and edit
+
+files, under the project root (the nearest folder with kit.toml, else the current one):
+  reads   plan/overview.toml, the result files and pictures it names, kit.toml where there is one, and
+          CLAUDE.md for its "## Objective" section (--claude FILE names another file inside the project)
+  writes  build: plan/overview.html (the page) and plan/overview.sources.md (where each value comes from)
+          confirm: two hash lines in plan/overview.toml
+
+The tool does no arithmetic: save a derived number to a tracked results file.
+"""
+
+
 def main(argv: list[str]) -> int:
     """The `overview` command; the exit status. An error no refusal names is one line and exit status 2."""
     try:
@@ -1889,15 +2045,21 @@ def main(argv: list[str]) -> int:
 
 def command(argv: list[str]) -> int:
     """`main` without its last resort."""
-    ap = argparse.ArgumentParser(prog="python -m studykit overview", description="a project's checked one-page overview")
-    ap.add_argument("command", choices=("check", "build", "confirm"))
-    ap.add_argument("section", nargs="?")
-    ap.add_argument("--claude", default="CLAUDE.md")
-    ap.add_argument("--forbid", nargs="+", action="extend", default=[], metavar="REGEX")
+    ap = argparse.ArgumentParser(prog="python -m studykit overview", description="a project's checked one-page overview",
+                                 epilog=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=("check", "build", "confirm", "example"), help="see below")
+    ap.add_argument("section", nargs="?", help="the section id, for confirm")
+    ap.add_argument("--claude", default="CLAUDE.md", metavar="FILE",
+                    help="the file inside the project that holds the ## Objective section (default: CLAUDE.md)")
+    ap.add_argument("--forbid", nargs="+", action="extend", default=[], metavar="REGEX",
+                    help="refuse a page that matches REGEX")
     ap.add_argument("--draw", action="store_true", help="check: run the drawing scripts too, as build and confirm do")
     a = ap.parse_args(argv)
     if (a.command == "confirm") != (a.section is not None):
-        ap.error("confirm takes one SECTION; check and build take none")
+        ap.error("confirm takes one SECTION; check, build and example take none")
+    if a.command == "example":
+        print(EXAMPLE, end="")
+        return 0
     from studykit.overview_page import render_html, render_sources, typed_lines
     root = config.root().resolve()
     try:
@@ -1913,7 +2075,7 @@ def command(argv: list[str]) -> int:
     except OverviewError as e:
         if a.command != "confirm":
             for line in e.coverage:
-                print(f"measure: {line}")
+                print(line.printed_line())
             if e.typed is not None:
                 print(*typed_lines(e.typed, e.terms), sep="\n")
             for line in word_lines(e.words, e.cap):
@@ -1921,7 +2083,7 @@ def command(argv: list[str]) -> int:
         print(e, file=sys.stderr)
         return 1
     for line in model.coverage:
-        print(f"measure: {line}")
+        print(line.printed_line())
     if a.command != "confirm":
         print(*typed_lines(model.typed, model.terms), *word_lines(model.words, model.cap), sep="\n")
     for s in model.sections:
