@@ -408,7 +408,8 @@ def test_keys_reports_a_doi_missing_on_one_side(repo: Path, cite: str, hand: str
 
 
 def test_keys_passes_a_work_with_no_doi_on_both_sides(repo: Path) -> None:
-    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": "@book{Osk1990,\n  title = {H}\n}\n"})
+    write(repo, {"kit.toml": KEYS_TOML,
+                 "paper/references.bib": "@book{Osk1990,\n  title = {An {Invented} handbook.},\n  year = 1990\n}\n"})
     body(repo, r"\cite{Osk1990}")
     assert "1 passed" in ok(keys_test(repo))
 
@@ -654,3 +655,261 @@ def test_a_claim_on_the_stores_key_is_not_reported_as_having_no_doi(repo: Path) 
     body(repo, r"\cite{quell2001glow} \claim*{Quell2001/a1}")
     r = keys_test(repo)
     assert "as Quell2001" in r.stdout and "gives no DOI" not in r.stdout, r.stdout
+
+
+# --- a third review's inputs (28 Dec 2026), from real tectonic builds -----------------------
+
+TYPED = ("\\begin{thebibliography}{9}\n\\bibitem{Quell2001} WRONG WORK.\n\\bibitem{Nemo2010} UNHELD WORK.\n"
+         "\\end{thebibliography}\n")
+
+
+@pytest.mark.parametrize("files,says", [
+    ({"paper/main.tex": MAIN.replace("\\bibliography{references}", TYPED)}, "paper/main.tex:6"),
+    ({"paper/main.tex": MAIN.replace("\\bibliography{references}", "\\input{main.bbl}"), "paper/main.bbl": TYPED},
+     "paper/main.bbl:1"),
+    ({"paper/sections/body.tex": "\\cite{Quell2001}\n\\bibitem [Zed(1999)]{Quell2001} x\n"}, "body.tex:2"),
+])
+def test_a_typed_bibliography_fails(repo: Path, files: dict[str, str], says: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND,
+                 "paper/sections/body.tex": "\\cite{Quell2001}\n", **files})
+    keys_fail(repo, says)
+    keys_fail(repo, "typed bibliography")
+
+
+def test_a_class_that_defines_bibitem_is_no_typed_bibliography(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND, "paper/sections/body.tex": "\\cite{Quell2001}\n",
+                 "paper/mine.sty": "\\let\\old\\bibitem\n\\renewcommand{\\bibitem}[1]{\\old{#1}}\n"
+                                   "\\renewenvironment{thebibliography}[1]{}{}\n"})
+    body(repo, r"\usepackage{mine}\cite{Quell2001}")
+    assert "1 passed" in ok(keys_test(repo))
+
+
+def build_test(repo: Path, aux: str) -> subprocess.CompletedProcess:
+    """The build witness on a faked build that wrote this .aux."""
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\cite{Quell2001}")
+    fake_tex(repo, aux)
+    return run(repo, "-m", "pytest", "--pyargs", "studykit.testing", "-q", "-p", "no:cacheprovider", "-k", "build_cites")
+
+
+@pytest.mark.parametrize("aux,says", [
+    ("\\citation{Quell2001}\n\\bibdata{other}\n", "other.bib"),
+    ("\\citation{Quell2001}\n\\bibdata{references,../lib}\n", "lib.bib"),
+    ("\\citation{Quell2001}\n\\bibcite{Quell2001}{1}\n", "from no .bib file"),
+    ("\\citation{Quell2001,Osk1990}\n\\bibdata{references}\n", "Osk1990: cited, but no .bib entry"),
+])
+def test_the_build_reads_only_the_checked_bibliography(repo: Path, aux: str, says: str) -> None:
+    r = build_test(repo, aux)
+    assert r.returncode != 0 and says in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("aux", [
+    "\\citation{Quell2001}\n\\bibdata{references}\n\\bibcite{Quell2001}{1}\n",
+    "\\citation{REVTEX42Control}\n\\citation{Quell2001}\n\\bibdata{mainNotes,references}\n",
+    "\\bibdata{main-blx,references}\n\\citation{biblatex-control}\n\\citation{Quell2001}\n",
+])
+def test_the_control_files_of_a_class_are_no_bibliography(repo: Path, aux: str) -> None:
+    assert "1 passed" in ok(build_test(repo, aux))
+
+
+# the lines tectonic wrote on 28 Dec 2026 for an unknown key: natbib, natbib's \nocite, revtex, biblatex
+# (backend=bibtex), the plain kernel, and a natbib line broken at TeX's 79 columns
+@pytest.mark.parametrize("log", [
+    "Package natbib Warning: Citation `Nope1' on page 1 undefined on input line 1.\n",
+    "Package natbib Warning: Citation `Nope3' undefined on input line 1.\n",
+    "Package natbib Warning: There were undefined citations.\n",
+    "LaTeX Warning: Citation 'Nope1' on page 1 undefined on input line 1.\n",
+    "LaTeX Warning: Citation `Nope1' on page 1 undefined on input line 1.\n",
+    "LaTeX Warning: There were undefined references.\n",
+    "Package natbib Warning: Citation `AVeryLongInventedKeyOfAWork2001' on page 1 un\ndefined on input line 1.\n",
+])
+def test_an_undefined_citation_fails_the_build(repo: Path, log: str) -> None:
+    r = run(repo, "-c", f"from studykit import testing; testing._clean_log('paper', {log!r})")
+    assert r.returncode != 0 and "AssertionError" in r.stderr and "undefined" in r.stderr, r.stderr
+
+
+def test_keys_fails_a_cited_key_with_no_entry(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\cite{Quell2001,Osk1990}")
+    keys_fail(repo, "Osk1990: cited, but no .bib entry")
+
+
+def test_adopt_with_nocite_all_does_not_report_success(repo: Path) -> None:
+    r = adopting(repo, r"\cite{quell2001glow}\nocite{*}")
+    assert r.returncode == 1 and "cite each key" in r.stderr and "renames were written" in r.stderr, r.stdout + r.stderr
+
+
+def test_adopt_says_the_build_check_was_not_run(repo: Path) -> None:
+    out = ok(adopting(repo, r"\usepackage{mine}\cite{quell2001glow}\mc{Osk1990}", {
+        "paper/references.bib": OLD + "@book{Osk1990,\n  title={An Invented Handbook},\n  year={1990}\n}\n",
+        "paper/mine.sty": "\\newcommand{\\mc}[1]{\\citep{#1}}\n"}))
+    said = [l for l in out.splitlines() if "build check was not run" in l]
+    assert len(said) == 1 and "pytest --pyargs studykit.testing" in said[0], out
+
+
+INTERRUPT = """import os, signal
+from studykit import references
+real, n = os.replace, []
+def replace(a, b):
+    n.append(b)
+    if len(n) == {at}:
+        {does}
+    real(a, b)
+os.replace = replace
+references.main(["--adopt"])
+"""
+
+
+@pytest.mark.parametrize("does,code", [("raise KeyboardInterrupt", 130), ("os.kill(os.getpid(), signal.SIGTERM)", 143),
+                                       ("raise SystemExit('stopped')", 1)])
+@pytest.mark.parametrize("at", [1, 2, 3])
+def test_an_interrupted_adopt_puts_the_files_back(repo: Path, at: int, does: str, code: int) -> None:
+    before = prepared(repo, r"\cite{quell2001glow}", SHARED, TWO)
+    r = run(repo, "-c", INTERRUPT.format(at=at, does=does))
+    assert r.returncode == code and "Traceback" not in r.stderr and len(r.stderr.strip().splitlines()) == 1, r.stderr
+    assert contents(repo) == before
+
+
+def test_adopt_refuses_after_one_that_was_killed(repo: Path) -> None:
+    before = prepared(repo, r"\cite{quell2001glow}")
+    (repo / "paper/sections/.adopt-k3f9").write_text("half")
+    r = refs(repo, "--adopt")
+    before["paper/sections/.adopt-k3f9"] = b"half"
+    refused(repo, r, before, "an earlier adopt was killed while writing")
+    assert ".adopt-k3f9" in r.stderr and "git checkout" in r.stderr
+
+
+def test_adopt_takes_no_prose_for_a_key(repo: Path) -> None:
+    text = ("We ran PyTorch, in PyTorch.\\cite{PyTorch}\n\\section{Using PyTorch}\\caption{PyTorch timings}\n"
+            "\\begin{verbatim}\n{PyTorch}\n\\end{verbatim}\n\\verb|{PyTorch}|")
+    lib = "@article{PyTorch,\n  title = {{PyTorch: a library}},\n  note = {PyTorch},\n  doi = {10.9999/glow.1}\n}\n"
+    out = ok(adopting(repo, text, {"paper/references.bib": lib}))
+    assert "PyTorch -> Quell2001" in out
+    assert (repo / "paper/sections/body.tex").read_text() == text.replace("\\cite{PyTorch}", "\\cite{Quell2001}") + "\n"
+
+
+@pytest.mark.parametrize("field", ["xdata", "related", "entryset", "ids"])
+def test_adopt_refuses_an_old_key_in_a_key_field(repo: Path, field: str) -> None:
+    before = prepared(repo, "x", {"paper/references.bib": OLD + "@misc{Zed,\n  %s = {a, quell2001glow}\n}\n" % field})
+    refused(repo, refs(repo, "--adopt"), before, "references.bib:5")
+
+
+BOOK = "@book{Osk1990,\n  title = {%s},\n  year = {%s}%s\n}\n"
+
+
+@pytest.mark.parametrize("entry,says", [
+    (BOOK % ("Entirely different", 1990, ""), ["Entirely different", "An Invented Handbook"]),
+    (BOOK % ("An Invented Handbook", 1999, ""), ["1999", "1990"]),
+    (BOOK % ("An Invented Handbook", 1990, ",\n  url = {https://doi.org/10.1/zed}"), ["gives DOI 10.1/zed"]),
+])
+def test_a_work_with_no_doi_is_matched_on_title_and_year(repo: Path, entry: str, says: list[str]) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": entry})
+    body(repo, r"\cite{Osk1990}")
+    for s in says:
+        keys_fail(repo, s)
+
+
+def test_a_doi_url_in_the_store_is_the_works_doi(repo: Path) -> None:
+    (repo.parent / "store/references.bib").write_text(STORE_BIB.replace("  doi = {10.9999/glow.1},\n", ""))
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\cite{Quell2001}")
+    assert "1 passed" in ok(keys_test(repo))
+
+
+@pytest.mark.parametrize("hand,says", [
+    ("@article{Quell2001,\n  doi = {10.1/zed},\n  doi = {10.9999/glow.1}\n}\n",
+     ["paper/references.bib:1", "Quell2001", "doi twice"]),
+    (HAND + "@ article{Osk1990,\n  doi = {10.1/zed}\n}\n", ["Osk1990"]),
+])
+def test_a_bib_is_read_as_bibtex_reads_it(repo: Path, hand: str, says: list[str]) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": hand})
+    body(repo, r"\cite{Quell2001}")
+    for s in says:
+        keys_fail(repo, s)
+
+
+@pytest.mark.parametrize("env", ["filecontents", "filecontents*"])
+def test_a_source_that_writes_its_bib_fails(repo: Path, env: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND,
+                 "paper/main.tex": f"\\begin{{{env}}}[overwrite]{{references.bib}}\n\\end{{{env}}}\n" + MAIN})
+    body(repo, r"\cite{Quell2001}")
+    keys_fail(repo, "paper/main.tex:1")
+
+
+def test_a_merged_reference_star_is_no_part_of_the_key(repo: Path) -> None:
+    text = r"\cite{quell2001glow,*marlo03}"
+    ok(adopting(repo, text))
+    assert (repo / "paper/sections/body.tex").read_text() == "\\cite{Quell2001,*Marlo2003}\n"
+    write(repo, {"kit.toml": KEYS_TOML})
+    assert "1 passed" in ok(keys_test(repo))
+    fake_tex(repo, "\\citation{Quell2001}\n\\citation{*Marlo2003}\n\\bibdata{mainNotes,references}\n")
+    assert "1 passed" in ok(run(repo, "-m", "pytest", "--pyargs", "studykit.testing", "-q", "-p", "no:cacheprovider",
+                                "-k", "build_cites"))
+
+
+def test_the_ieee_control_entry_is_no_work(repo: Path) -> None:
+    lib = '@IEEEtranBSTCTL{BSTcontrol,\n  CTLuse_forced_etal = "yes"\n}\n' + HAND
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": lib})
+    body(repo, r"\bstctlcite{BSTcontrol}\cite{Quell2001}")
+    assert "1 passed" in ok(keys_test(repo))
+    fake_tex(repo, "\\citation{BSTcontrol}\n\\citation{Quell2001}\n\\bibdata{references}\n")
+    assert "1 passed" in ok(run(repo, "-m", "pytest", "--pyargs", "studykit.testing", "-q", "-p", "no:cacheprovider",
+                                "-k", "build_cites"))
+
+
+def _spoil(name: str, data: bytes):
+    """Writes bytes at a path relative to the repository."""
+    def f(repo: Path) -> None:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(data)
+    return f
+
+
+UNREADABLE = {
+    "list-no-doi": (_spoil("report/references.txt", b"quell2001glow\n"), "report/references.txt:1"),
+    "list-latin": (_spoil("report/references.txt", b"quell2001glow 10.9999/glow.1 # caf\xe9\n"), "report/references.txt"),
+    "no-main": (lambda repo: (repo / "paper/main.tex").unlink(), "main.tex"),
+    "store-bib": (_spoil("../store/references.bib", b"@article{A,\n title={x}\n junk\n}\n"), "store/references.bib:1"),
+    "store-records": (_spoil("../store/records.json", b"{"), "store/records.json:1"),
+    "brace": (_spoil("paper/references.bib", b"\n@article{quell2001glow,\n  title = {{A},\n  doi = {10.9999/glow.1}\n}\n"),
+              "paper/references.bib:2"),
+    "quote": (_spoil("paper/references.bib", b'@article{quell2001glow,\n  title = "A,\n  doi = {10.9999/glow.1}\n}\n'),
+              "paper/references.bib:1"),
+    "cut-off": (_spoil("paper/references.bib", b"@article{quell2001glow,\n  title ="), "paper/references.bib:1"),
+}
+
+
+@pytest.mark.parametrize("name", UNREADABLE)
+def test_an_input_that_cannot_be_read_is_named_in_one_line(repo: Path, name: str) -> None:
+    spoil, says = UNREADABLE[name]
+    prepared(repo, r"\cite{quell2001glow}")
+    spoil(repo)
+    before = contents(repo)
+    r = refs(repo, "--adopt")
+    refused(repo, r, before, says)
+    assert len(r.stderr.strip().splitlines()) == 1 and "the store's references.bib: a brace" not in r.stderr, r.stderr
+    write(repo, {"kit.toml": KEYS_TOML})
+    r = keys_test(repo)
+    assert r.returncode != 0 and says in r.stdout and "Traceback (most recent" not in r.stdout, r.stdout
+
+
+def test_a_file_name_that_is_not_utf8_is_no_crash(repo: Path) -> None:
+    prepared(repo, r"\cite{quell2001glow}")
+    Path(os.fsdecode(os.fsencode(repo) + b"/caf\xe9.tex")).write_text("\\cite{quell2001glow}\n")
+    r = refs(repo, "--adopt")
+    assert "Traceback" not in r.stderr and r.returncode == 1 and ".tex:1" in r.stderr, r.stdout + r.stderr
+
+
+def test_adopt_without_git_searches_every_file_and_says_so(repo: Path) -> None:
+    prepared(repo, r"\cite{quell2001glow}")
+    env = {"PATH": "/nonexistent", "PYTHONPATH": str(SRC), "PAPERSTORE": str(repo.parent / "store")}
+    r = subprocess.run([sys.executable, "-m", "studykit", "references", "--adopt"], cwd=repo, env=env,
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "git is not on PATH" in r.stdout and "Traceback" not in r.stderr, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("claim", [r"\claim*{Marlo2003/a1}", r"\claim{Marlo2003/a1}"])
+def test_adopt_never_repoints_a_claim_that_names_a_store_key(repo: Path, claim: str) -> None:
+    before = prepared(repo, "\\cite{Marlo2003}\n" + claim,
+                      {"paper/references.bib": OLD.replace("quell2001glow", "Marlo2003")})
+    refused(repo, refs(repo, "--adopt"), before, "body.tex:2")

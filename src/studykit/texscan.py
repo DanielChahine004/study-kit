@@ -15,12 +15,14 @@ cited, each of which this reader must have found.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 # commands whose name holds "cite" and that take no citation key
 NOT_CITES = {"citestyle", "setcitestyle", "citetext", "citeindex", "citeindextrue", "citeindexfalse", "citereset",
              "citesetup", "newcites", "citeform", "citeleft", "citeright", "citepunct", "citedash", "citeorder", "citesort",
-             "declarecitecommand", "declareautocitecommand", "executecitestyle", "ateverycite", "ateverycitekey"}
+             "declarecitecommand", "declareautocitecommand", "executecitestyle", "ateverycite", "ateverycitekey",
+             "bstctlcite"}            # IEEEtran's switches, kept in an entry that is no work
 INPUTS = {"input", "include", "subfile", "subfileinclude", "InputIfFileExists"}
 IMPORTS = {"import", "subimport", "inputfrom", "subinputfrom", "includefrom", "subincludefrom"}
 HIDDEN = re.compile(
@@ -34,6 +36,8 @@ DEFINING = re.compile(r"\\(?:(?:(?:re)?newcommand|providecommand|DeclareRobustCo
                       r"|(?:New|Renew|Provide|Declare)DocumentCommand)\*?\s*\{?|[gex]?def|let)\s*$")
 ALIASED = re.compile(r"\\let\s*\\([a-zA-Z@]+)\s*=?\s*$")
 KEY = re.compile(r"[^\s{}\\#~]+")
+TYPED = re.compile(r"\\bibitem(?![a-zA-Z@])(?=\s*[\[{])|\\begin\s*\{thebibliography\}")
+WRITES_BIB = re.compile(r"\\begin\s*\{filecontents\*?\}\s*(?:\[[^]]*\])?\s*\{([^{}]*\.bib)\}")
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,7 @@ class Use:
     start: int
     end: int
     key: str
+    claim: bool = False   # named by \claim or \claim*
 
 
 @dataclass
@@ -51,6 +56,8 @@ class Scan:
     inputs: list[tuple[int, str, bool]] = field(default_factory=list)  # (offset, file it reads, must exist)
     bibs: list[tuple[int, str]] = field(default_factory=list)     # (offset, bibliography file it names)
     packages: list[str] = field(default_factory=list)             # .sty and .cls files it loads
+    typed: list[int] = field(default_factory=list)                # offsets of \bibitem and thebibliography
+    writes: list[tuple[int, str]] = field(default_factory=list)   # (offset, .bib file a filecontents writes)
 
 
 def _closing(text: str, i: int) -> int | None:
@@ -120,11 +127,13 @@ def _keys(text: str, a: int, b: int, scan: Scan, claim: bool) -> None:
     for item in text[a:b].split(","):
         word = item.split("/")[0] if claim else item
         key = word.strip()
+        if len(key) > 1 and key.startswith("*"):       # REVTeX's merged reference: the key follows the star
+            key = key[1:].lstrip()
         if key and not KEY.fullmatch(key):
             scan.unread.append((pos, f"cannot read the key {key!r}"))
         elif key:
             start = pos + word.index(key)
-            scan.uses.append(Use(start, start + len(key), key))
+            scan.uses.append(Use(start, start + len(key), key, claim))
         pos += len(item) + 1
 
 
@@ -199,9 +208,31 @@ def _input(text: str, i: int, name: str, at: int, scan: Scan) -> None:
         scan.inputs.append((at, target, name != "InputIfFileExists"))
 
 
+def arguments(source: str) -> Iterator[tuple[int, str]]:
+    """(offset, inside) of every braced or bracketed argument of a command, verbatim text, comments and
+    URLs aside: the places a key can be written."""
+    text = mask(source)
+    for m in COMMAND.finditer(text):
+        i = m.end() + (text[m.end():m.end() + 1] == "*")
+        while True:
+            j = _space(text, i)
+            if text[j:j + 1] not in ("{", "[") or text.count("\n", i, j) > 1:
+                break
+            end = _closing(text, j)
+            if not end:
+                break
+            yield j + 1, text[j + 1:end - 1]
+            i = end
+
+
 def scan(source: str) -> Scan:
     """Every key the source cites or claims, the files and bibliographies it names, and what could not be read."""
     text, out = mask(source), Scan()
+    for m in TYPED.finditer(text):
+        before = text[max(0, m.start() - 80):m.start()]
+        if not (DEFINING.search(before) or ALIASED.search(before)):
+            out.typed.append(m.start())
+    out.writes = [(m.start(), m.group(1).strip()) for m in WRITES_BIB.finditer(text)]
     named = {"bibliography", "addbibresource", "nobibliography"}
     for m in re.finditer(r"\\newcites\s*\{([^{}]*)\}", text):          # multibib: \bibliography<suffix>
         named |= {"bibliography" + s.strip() for s in m.group(1).split(",")}

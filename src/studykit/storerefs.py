@@ -10,6 +10,14 @@ work: its references.bib entry and the DOI's record in records.json. An entry wi
 a list line with that DOI, and as overrides only the fields that say something other than the
 record; an entry with no DOI becomes overrides alone. The list and the cache are then rendered by
 studykit.references, so a clone without the store renders the same bibliography offline.
+
+Limits. The guarantee covers BibTeX and natbib papers built by the kit's build tests, with one set of
+.bib files per writeup: every entry is the store's (same key and DOI; with no DOI, same title and
+year), the build reads no other .bib and cites no key without an entry. Refused: a bibliography typed
+into the source (\bibitem, thebibliography), a filecontents that writes a .bib, a .bib outside the
+repository, a repeated field, a citation whose key cannot be read. Not checked: biblatex's
+refsection and biber, multibib's and chapterbib's separate lists, a bibliography a macro builds from
+parts, and, where there is no tectonic, everything only a build shows. `--adopt` runs no build.
 """
 from __future__ import annotations
 
@@ -17,9 +25,12 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NewType
@@ -46,6 +57,12 @@ def norm_doi(value: str) -> Doi | None:
     return Doi(d) if d else None
 
 
+def url_doi(value: str) -> Doi | None:
+    """The DOI of a doi.org address; None for any other."""
+    value = value.strip()
+    return norm_doi(value) if re.match(r"https?://(?:dx\.)?doi\.org/", value, re.I) else None
+
+
 @dataclass(frozen=True)
 class StoreEntry:
     """One entry of the store's references.bib."""
@@ -55,8 +72,8 @@ class StoreEntry:
 
     @property
     def doi(self) -> Doi | None:
-        """The entry's DOI, lower case."""
-        return norm_doi(self.fields.get("doi", ""))
+        """The entry's DOI, lower case: its doi field, else the DOI a doi.org address in url names."""
+        return norm_doi(self.fields.get("doi", "")) or url_doi(self.fields.get("url", ""))
 
 
 @dataclass(frozen=True)
@@ -96,43 +113,51 @@ def _close(text: str, i: int) -> int:
         depth += {"{": 1, "}": -1}.get(m.group(), 0)
         if depth == 0:
             return i + m.end()
-    raise ValueError(f"the store's references.bib: a brace never closes, from {text[i:i + 60]!r}")
+    raise ValueError(f"a brace never closes, from {text[i:i + 60]!r}")
 
 
-def parse_bib(text: str) -> list[StoreEntry]:
-    """The entries of a .bib or biblatex file, whatever their layout; raises on one it cannot read whole."""
+def parse_bib(text: str, where: str) -> list[StoreEntry]:
+    """The entries of a .bib or biblatex file, whatever their layout; raises Unreadable, naming `where`
+    and the entry's line, on one it cannot read whole or that gives a field twice (BibTeX refuses it)."""
     out, end = [], 0
-    for m in re.finditer(r"@(\w+)\s*([{(])", text):
+    for m in re.finditer(r"@\s*(\w+)\s*([{(])", text):
         kind = m.group(1).lower()
         if m.start() < end or kind in ("comment", "string", "preamble"):
             continue
-        head = re.compile(r"\s*([^,\s{}]+)\s*,").match(text, m.end()) if m.group(2) == "{" else None
-        if not head:
-            if m.start() and text[m.start() - 1] not in " \t\r\n}":
-                continue                       # an address in running text, not an entry
-            raise ValueError(f"cannot read the entry starting {text[m.start():m.start() + 60]!r}")
-        end = _close(text, m.end() - 1)
-        fields, i = {}, head.end()
-        field = re.compile(r"[\s,]*([A-Za-z][\w.-]*)\s*=\s*")
-        while (f := field.match(text, i, end - 1)):
-            i, parts = f.end(), []
-            while True:
-                if text[i] == "{":
-                    j = _close(text, i)
-                    parts.append(text[i + 1:j - 1])
-                elif text[i] == '"':
-                    j = text.index('"', i + 1) + 1
-                    parts.append(text[i + 1:j - 1])
-                else:
-                    j = re.compile(r"[^,}#\s]*").match(text, i).end()
-                    parts.append(text[i:j])
-                more = re.compile(r"\s*#\s*").match(text, j)
-                i = more.end() if more else j
-                if not more:
-                    break
-            fields[f.group(1).lower()] = " ".join("".join(parts).split())
-        if text[i:end - 1].strip(" ,\t\r\n"):
-            raise ValueError(f"cannot read {head.group(1)}'s entry from {text[i:i + 60]!r}")
+        at = f"{where}:{text.count(chr(10), 0, m.start()) + 1}"
+        try:
+            head = re.compile(r"\s*([^,\s{}]+)\s*,").match(text, m.end()) if m.group(2) == "{" else None
+            if not head:
+                if m.start() and text[m.start() - 1] not in " \t\r\n}":
+                    continue                       # an address in running text, not an entry
+                raise ValueError(f"cannot read the entry starting {text[m.start():m.start() + 60]!r}")
+            end = _close(text, m.end() - 1)
+            fields, i = {}, head.end()
+            field = re.compile(r"[\s,]*([A-Za-z][\w.-]*)\s*=\s*")
+            while (f := field.match(text, i, end - 1)):
+                i, parts = f.end(), []
+                while True:
+                    if text[i] == "{":
+                        j = _close(text, i)
+                        parts.append(text[i + 1:j - 1])
+                    elif text[i] == '"':
+                        j = text.index('"', i + 1) + 1
+                        parts.append(text[i + 1:j - 1])
+                    else:
+                        j = re.compile(r"[^,}#\s]*").match(text, i).end()
+                        parts.append(text[i:j])
+                    more = re.compile(r"\s*#\s*").match(text, j)
+                    i = more.end() if more else j
+                    if not more:
+                        break
+                if f.group(1).lower() in fields:
+                    raise ValueError(f"{head.group(1)} gives the field {f.group(1).lower()} twice")
+                fields[f.group(1).lower()] = " ".join("".join(parts).split())
+            if text[i:end - 1].strip(" ,\t\r\n"):
+                raise ValueError(f"cannot read {head.group(1)}'s entry from {text[i:i + 60]!r}")
+        except (ValueError, IndexError) as e:
+            why = "the entry is cut off or a quote never closes" if isinstance(e, IndexError) or "substring" in str(e) else e
+            raise R.Unreadable(f"{at}: {why}, in the entry starting {text[m.start():m.start() + 40]!r}") from None
         out.append(StoreEntry(Key(head.group(1)), kind, fields))
     return out
 
@@ -147,12 +172,17 @@ def load() -> Store:
     missing = [n for n in ("references.bib", "records.json") if not (S.STORE / n).exists()]
     if missing:
         sys.exit(f"no paper store at {S.STORE} (no {', '.join(missing)}): set PAPERSTORE to a checkout of the store")
-    entries = parse_bib((S.STORE / "references.bib").read_text(encoding="utf-8"))
+    bib = S.STORE / "references.bib"
+    entries = parse_bib(_read(bib), str(bib))
     keys = [e.key for e in entries]
     dup = sorted({k for k in keys if keys.count(k) > 1})
     if dup:
         sys.exit(f"the store's references.bib holds these keys twice: {dup}; `paperstore check` in {S.STORE}")
-    records = json.loads((S.STORE / "records.json").read_text(encoding="utf-8"))
+    held = S.STORE / "records.json"
+    try:
+        records = json.loads(_read(held))
+    except json.JSONDecodeError as e:
+        raise R.Unreadable(f"{held}:{e.lineno}: not valid JSON: {e.msg}") from None
     return Store({e.key: e for e in entries}, {Doi(d.lower()): c for d, c in records.items()})
 
 
@@ -221,14 +251,14 @@ def _unread(files: dict[Path, tuple[str, texscan.Scan]]) -> list[str]:
     return [f"{_at(f, text, at)}: {why}" for f, (text, s) in files.items() for at, why in s.unread]
 
 
-def cited_keys(paper: str, star: bool = False) -> set[Key]:
+def cited_keys(paper: str) -> set[Key]:
     """The keys a writeup's source cites or claims; exits where a citation cannot be read."""
     files = sources_of(paper)
     bad = _unread(files)
     if bad:
         sys.exit("citations that cannot be read, so cannot be checked; write the key itself:\n  " + "\n  ".join(bad))
     keys = {Key(u.key) for _, s in files.values() for u in s.uses}
-    if "*" in keys and not star:
+    if "*" in keys:
         mode = R._REF.get("source", "list")
         sys.exit(f"{paper}: \\nocite{{*}} cites no key; with [references] source = \"{mode}\", cite each key")
     return keys
@@ -264,23 +294,32 @@ def _listed_here(paper: str) -> bool:
     return R.LIST.exists() and (R.SOURCE == "store" or R.PAPER in (None, paper))
 
 
-def entries_of(paper: str) -> dict[Key, Doi | None]:
-    """{key: DOI or None} of every entry of the writeup's .bib files and list; exits on a key held twice."""
-    found: dict[Key, dict[str, Doi | None]] = {}
-    seen: dict[str, str] = {}
+CONTROL = "ieeetranbstctl"   # IEEEtran's entry of switches: no work
+
+
+def bib_entries(paper: str, control: bool = False) -> list[tuple[Path, StoreEntry]]:
+    """(file, entry) of every work in the writeup's .bib files (or with `control`, of the entries that
+    are no work); exits on a key held twice."""
+    out, seen = [], {}
     for f in bib_files(paper, sources_of(paper)):
-        try:
-            entries = parse_bib(_read(f))
-        except ValueError as e:
-            sys.exit(f"{_rel(f)}: {e}")
-        for e in entries:
+        for e in parse_bib(_read(f), _rel(f)):
             if e.key.lower() in seen:
                 sys.exit(f"{e.key} is in {seen[e.key.lower()]} and {_rel(f)}: the key is there twice; keep one")
             seen[e.key.lower()] = _rel(f)
-            found.setdefault(e.key, {})[_rel(f)] = e.doi
+            if (e.kind == CONTROL) == control:
+                out.append((f, e))
+    return out
+
+
+def entries_of(paper: str) -> dict[Key, Doi | None]:
+    """{key: DOI or None} of every entry of the writeup's .bib files and list; exits on a key held twice."""
+    found: dict[Key, dict[str, Doi | None]] = {}
+    for f, e in bib_entries(paper):
+        found.setdefault(e.key, {})[_rel(f)] = e.doi
     if _listed_here(paper):
-        for key, doi, _ in R.entries():
-            found.setdefault(Key(key.lstrip("\ufeff")), {})[R.LIST.name] = norm_doi(doi or "")
+        for key, doi, over in R.entries():
+            found.setdefault(Key(key.lstrip("\ufeff")), {})[R.LIST.name] = (
+                norm_doi(doi or "") or url_doi(over.get("url", "")))
     out = {}
     for key, where in found.items():
         dois = {d for d in where.values() if d}
@@ -390,7 +429,7 @@ def overrides(e: StoreEntry, c: dict) -> dict[str, str]:
 def listed(e: StoreEntry, store: Store) -> Listed:
     """A store entry as the line of the list that renders it."""
     note = e.fields.get("note", "")
-    if e.doi:
+    if norm_doi(e.fields.get("doi", "")):     # a url's DOI matches works; only the doi field renders from a record
         c = store.records.get(e.doi)
         if c is None:
             sys.exit(f"{e.key}: the store has no record of {e.doi}: run `paperstore fetch` in {S.STORE}")
@@ -414,6 +453,7 @@ def listed(e: StoreEntry, store: Store) -> Listed:
 
 # --- --from-store ---------------------------------------------------------------------
 
+@R.readable
 def generate() -> None:
     """Write the list, the cache and each writeup's references.bib from the store; all or nothing."""
     store, outputs = load(), R.outputs()
@@ -442,6 +482,7 @@ def generate() -> None:
 
 # --- the check ------------------------------------------------------------------------
 
+@R.readable
 def problems() -> list[str]:
     """How the paper's reference list differs from what the store gives for the keys it cites."""
     store, dois, cache = load(), paper_dois(), R.load_cache()
@@ -466,18 +507,56 @@ def problems() -> list[str]:
     return out
 
 
-def key_problems(star: bool = False) -> list[str]:
+@R.readable
+def source_problems() -> list[str]:
+    """file:line of what puts references in a paper past the key check: a bibliography typed into the
+    source, or a filecontents that writes a .bib."""
+    out = []
+    for paper in writeups():
+        for f, (text, s) in sources_of(paper).items():
+            out += [f"{_at(f, text, at)}: a typed bibliography is never compared with the paper store; "
+                    "cite each work and use \\bibliography" for at in s.typed]
+            out += [f"{_at(f, text, at)}: filecontents writes {name} at build time, past the key check; "
+                    "keep the .bib as a file" for at, name in s.writes]
+    return list(dict.fromkeys(out))
+
+
+def _words(value: str) -> str:
+    """A title as compared: case, accents, TeX commands, braces, punctuation and spaces dropped."""
+    value = unicodedata.normalize("NFKD", re.sub(r"\\[a-zA-Z]+", "", value))
+    return re.sub(r"[\W_]+", "", value.casefold())
+
+
+def _differs(mine: StoreEntry, theirs: StoreEntry) -> str | None:
+    """With no DOI on either side, why the paper's entry may be another work than the store's."""
+    a, b = mine.fields.get("title", ""), theirs.fields.get("title", "")
+    if _words(a) == _words(b) and _year(mine) == _year(theirs):
+        return None
+    return (f"{mine.key}: neither side gives a DOI and they differ: here {a!r} ({_year(mine)}), the store "
+            f"{b!r} ({_year(theirs)}); if it is one work copy the store's title and year, else give this one its own key")
+
+
+@R.readable
+def key_problems() -> list[str]:
     """Keys that are not the store's: missing there, held under another key, or with another DOI here (or
     a DOI on one side only). The check of [references] source = "keys", which leaves the bibliography as
     it is written. Every entry of a writeup's .bib counts, cited or not: LaTeX resolves no other key, so
     a citation through a command the kit cannot read is a store key or undefined."""
     store, out = load(), []
     for paper in writeups():
-        cited, dois = cited_keys(paper, star) - {"*"}, entries_of(paper)
+        cited, dois = cited_keys(paper), entries_of(paper)
+        works = {e.key: e for _, e in bib_entries(paper)}
+        uses = [u for _, s in sources_of(paper).values() for u in s.uses]
         keys = cited | set(dois)
         out += not_in_store(sorted(keys - set(store.entries)), store, {k: d for k, d in dois.items() if d})
         for key in sorted(keys & set(store.entries)):
             want, mine = store.entries[key].doi, dois.get(key)
+            # a \claim names the store's key; until --adopt, the paper's own key carries its entry
+            aliased = want in dois.values() and all(u.claim for u in uses if u.key == key)
+            if key in cited and key not in works and not aliased:
+                out.append(f"{key}: cited, but no .bib entry of {paper} has it")
+            if not want and not mine and key in works:
+                out += filter(None, [_differs(works[key], store.entries[key])])
             if want == mine or key not in dois and want in dois.values():
                 continue        # the entry is there under the paper's own key, which its own line reports
             if not mine:
@@ -490,15 +569,38 @@ def key_problems(star: bool = False) -> list[str]:
 
 
 AUX_CITE = re.compile(r"\\(?:citation|abx@aux@cite(?:\{\d+\})?)\{([^{}]*)\}")
-AUX_CONTROL = re.compile(r"(?i)\*|(?:revtex|apsrev|aip)\w*control|achemso-control")   # entries a class cites itself
+# entries a class cites itself
+AUX_CONTROL = re.compile(r"(?i)\*|(?:revtex|apsrev|aip)\w*control|achemso-control|biblatex-control")
+AUX_BIBS = re.compile(r"\\bibdata\{([^{}]*)\}")
+CLASS_BIB = re.compile(r".*(?:Notes|-blx)")   # the control .bib revtex and biblatex write beside the document
 
 
+@R.readable
 def build_problems(paper: str, aux: str) -> list[str]:
-    """Keys the build cited (its .aux text) that the scanner did not find in the writeup's source."""
-    seen = {u.key for _, s in sources_of(paper).values() for u in s.uses}
+    """What the build (its .aux text) read or cited that the key check did not: a .bib file, a
+    bibliography from no .bib, a key the scanner did not find, a key with no entry."""
+    d, files = S.pdir(paper), sources_of(paper)
+    checked = set(bib_files(paper, files))
+    out, named = [], [n.strip() for group in AUX_BIBS.findall(aux) for n in group.split(",") if n.strip()]
+    for name in named:
+        f = d / (name if name.endswith(".bib") else name + ".bib")
+        if not (CLASS_BIB.fullmatch(name) and not f.is_file()) and f.resolve() not in checked:
+            out.append(f"{paper}: the build reads {f.name}, which the key check did not")
+    if "\\bibcite{" in aux and not named:
+        out.append(f"{paper}: the build has a bibliography from no .bib file, so nothing checked it")
+    seen = {u.key for _, s in files.values() for u in s.uses}
     cited = {k.strip() for group in AUX_CITE.findall(aux) for k in group.split(",")}
-    return [f"{k}: cited through a command or file the scanner does not read" for k in sorted(cited - seen)
-            if k and not AUX_CONTROL.fullmatch(k)]
+    cited = {k[1:] if len(k) > 1 and k.startswith("*") else k for k in cited}
+    control = {e.key for _, e in bib_entries(paper, control=True)}
+    held = set(entries_of(paper)) if named else set()
+    for k in sorted(cited - control):
+        if not k or AUX_CONTROL.fullmatch(k):
+            continue
+        if k not in seen:
+            out.append(f"{k}: cited through a command or file the scanner does not read")
+        if named and k not in held:
+            out.append(f"{k}: cited, but no .bib entry of {paper} has it")
+    return out
 
 
 # --- --adopt --------------------------------------------------------------------------
@@ -526,36 +628,73 @@ def renames(store: Store, entries: dict[Key, Doi | None]) -> dict[Key, Key]:
     return out
 
 
-BIB_KEY = re.compile(r"(@\w+\s*\{\s*)([^,\s{}]+)(?=\s*,)")
+BIB_KEY = re.compile(r"(@\s*\w+\s*\{\s*)([^,\s{}]+)(?=\s*,)")
 BIB_REF = re.compile(r"(\b(?:crossref|xref)\s*=\s*[{\"]\s*)([^}\",\s]+)", re.I)
 LIST_KEY = re.compile(r"^([ \t\ufeff]*)([^#\s\ufeff]\S*)", re.M)
 # arguments that name a label, not a work
 LABELS = re.compile(r"\\(?:label|ref|eqref|autoref|cref|Cref|pageref|nameref|vref|suppref|extref)\*?\s*\{[^{}]*\}|\\hyperref\s*\[[^]]*\]")
 SEARCHED = (".tex", ".sty", ".cls", ".bib")
+# a .bib field that names entries by key
+KEY_FIELD = re.compile(r"\b(?:crossref|xref|xdata|related|entryset|ids)\s*=\s*(?:\{([^{}]*)\}|\"([^\"]*)\"|([^,}\s\"{]+))", re.I)
+ITEM = re.compile(r"[^,;=]+")
+NO_GIT = "git is not on PATH: treated as outside git"
+
+
+def _git(*args: str) -> subprocess.CompletedProcess | None:
+    """git's result in the repository, its output as bytes; None where git is not on PATH."""
+    try:
+        return subprocess.run(["git", *args], cwd=R.ROOT, capture_output=True)
+    except FileNotFoundError:
+        return None
 
 
 def _repository_files() -> list[Path]:
     """Every .tex, .sty, .cls and .bib of the repository: git's tracked and untracked files (ignored ones
     aside), or without git every file outside hidden folders; the writeups' folders whole."""
-    r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                       cwd=R.ROOT, capture_output=True, text=True)
-    if r.returncode == 0:
-        found = [R.ROOT / n for n in r.stdout.split("\0") if n]
+    r = _git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if r and r.returncode == 0:
+        found = [R.ROOT / os.fsdecode(n) for n in r.stdout.split(b"\0") if n]
     else:
         found = [f for f in R.ROOT.rglob("*") if not any(p.startswith(".") for p in f.relative_to(R.ROOT).parts)]
     found += [f for p in writeups() for f in S.pdir(p).rglob("*")]
     return sorted({f.resolve() for f in found if f.suffix in SEARCHED and f.is_file()})
 
 
+def _key_places(f: Path, text: str) -> Iterator[tuple[int, str]]:
+    """(offset, word) wherever a key can be written: in a .bib an entry's key and the fields that name
+    one; else each item of a command's braced or bracketed argument, labels aside. Prose is no key."""
+    if f.suffix == ".bib":
+        for m in BIB_KEY.finditer(text):
+            yield m.start(2), m.group(2)
+        groups = [(m.start(m.lastindex), m.group(m.lastindex)) for m in KEY_FIELD.finditer(text) if m.lastindex]
+    else:
+        groups = texscan.arguments(LABELS.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), texscan.uncomment(text)))
+    for start, inside in groups:
+        for m in ITEM.finditer(inside):
+            word = m.group().strip(" \t\r\n{}*")
+            if word:
+                at = start + m.start() + m.group().index(word)
+                yield at, word
+                if "/" in word:                      # \claim's Key/id
+                    yield at, word.split("/")[0].strip()
+
+
 def _old_keys_in(f: Path, text: str, olds: set[Key]) -> list[str]:
-    """file:line for each old key still written as a whole word outside comments and labels."""
-    if not olds:
-        return []
-    if f.suffix != ".bib":
-        text = LABELS.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), texscan.uncomment(text))
-    words = "|".join(sorted(map(re.escape, olds), key=len, reverse=True))
-    return [f"{_at(f, text, m.start())}: still names {m.group()}"
-            for m in re.finditer(rf"(?<![\w\-:.+/])(?:{words})(?![\w\-+]|[:.]\w)", text)]
+    """file:line for each old key still written where a key can be."""
+    return [f"{_at(f, text, at)}: still names {word}" for at, word in _key_places(f, text) if word in olds] if olds else []
+
+
+class Terminated(BaseException):
+    """SIGTERM arrived during the write."""
+
+
+def _killed_earlier() -> None:
+    """Exits where a temporary file of --adopt is left over: only a kill that nothing can catch leaves one."""
+    folders = {f.parent for f in _repository_files()} | {R.LIST.parent} | {S.pdir(p) for p in writeups()}
+    left = sorted(_rel(t.resolve()) for d in folders for t in d.glob(".adopt-*"))
+    if left:
+        sys.exit("an earlier adopt was killed while writing: git checkout the paper files, delete these files, "
+                 f"rerun: {', '.join(left)}")
 
 
 def _write_all(changed: dict[Path, str]) -> None:
@@ -575,20 +714,36 @@ def _write_all(changed: dict[Path, str]) -> None:
     if locked:
         sys.exit(f"nothing written: not writable: {', '.join(locked)}")
     before = {f: (f.read_bytes(), f.stat().st_mode & 0o7777) for f in changed}
-    done: list[Path] = []
+
+    def stop(*_: object) -> None:
+        """SIGTERM while writing."""
+        raise Terminated("terminated")
+
+    handler = signal.signal(signal.SIGTERM, stop)
+    f = None
     try:
         for f, text in changed.items():
             swap(f, text.encode("utf-8"), before[f][1])
-            done.append(f)
-    except OSError as e:
+    except BaseException as e:
+        for again in (signal.SIGINT, signal.SIGTERM):       # the originals go back first
+            signal.signal(again, signal.SIG_IGN)
         failed = []
-        for g in done:
+        for g, (data, mode) in before.items():
             try:
-                swap(g, *before[g])
-            except OSError as again:
-                failed.append(f"{_rel(g)} ({again})")
-        sys.exit(f"writing {_rel(f)} failed: {e}; " + (f"these could not be put back, restore them by hand: {failed}"
-                                                     if failed else "nothing written"))
+                if g.read_bytes() != data:
+                    swap(g, data, mode)
+            except OSError as why:
+                failed.append(f"{_rel(g)} ({why})")
+        for tmp in [t for parent in {g.parent for g in before} for t in parent.glob(".adopt-*")]:
+            tmp.unlink()
+        why = "interrupted" if isinstance(e, KeyboardInterrupt) else str(e) or type(e).__name__
+        said = f"writing {_rel(f)} failed: {why}; " + (
+            f"these could not be put back, restore them by hand: {failed}" if failed else "nothing written")
+        print(" ".join(said.split()), file=sys.stderr)
+        raise SystemExit(130 if isinstance(e, KeyboardInterrupt) else 143 if isinstance(e, Terminated) else 1) from None
+    finally:
+        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def _rename(text: str, names: dict[Key, Key], patterns: tuple[re.Pattern, ...]) -> str:
@@ -606,10 +761,13 @@ def _rename_cites(text: str, names: dict[Key, Key]) -> str:
     return text
 
 
+@R.readable
 def adopt() -> None:
     """Rewrite the paper's keys to the store's wherever the DOI is the same, and print each rename. All
     or nothing: nothing is written unless every citation can be read, no old key would be left anywhere
-    and every file can be written. Then the "keys" check is run, and what remains exits non-zero."""
+    and every file can be written. Then the "keys" check is run, and what remains exits non-zero. The
+    build is not run: only the build check says what LaTeX cites."""
+    _killed_earlier()
     store, root = load(), R.ROOT.resolve()
     entries = {p: entries_of(p) for p in writeups()}
     files = {p: sources_of(p, every=True) for p in writeups()}
@@ -642,6 +800,11 @@ def adopt() -> None:
     bad, read = [], {f for p in writeups() for f in files[p]}
     for p in writeups():
         bad += _unread(sources_of(p, changed, every=True))
+    for p in writeups():          # a claim's key is the store's already: renaming it would name another work
+        bad += [f"{_at(f, text, u.start)}: \\claim names the store's work {u.key}, but {p}'s entry {u.key} has the "
+                f"DOI of the store's {names[p][u.key]}; correct that entry or give it its own key"
+                for f, (text, s) in files[p].items() for u in s.uses
+                if u.claim and u.key in names[p] and u.key in store.entries]
     for f in sorted(set(_repository_files()) | read):
         # a key a writeup keeps for its own work is no old key in the files only it uses
         users = kinds.get(f, ("", {p for p in writeups() if f in files[p]}))[1]
@@ -660,8 +823,13 @@ def adopt() -> None:
         print(f"no DOI is known here for these cited keys, so they could not be matched: {', '.join(unknown)}")
     if done:
         _report_left(done)
+    print("the build check was not run: adopt cannot see what LaTeX cites; run it: "
+          "python -m pytest --pyargs studykit.testing -k build")
     sys.stdout.flush()
-    left = key_problems(star=True)
+    try:
+        left = source_problems() + key_problems()
+    except SystemExit as e:
+        left = [str(e)]
     if left:
         sys.exit(("the renames were written; still to do:\n  " if done else "nothing to rename; still to do:\n  ")
                  + "\n  ".join(left))
@@ -670,8 +838,11 @@ def adopt() -> None:
 def _report_left(names: dict[Key, Key]) -> None:
     """Name the files of the repository that still hold an old key (generators, notes): adopt does not rewrite them."""
     args = [a for old in names for a in ("-e", old)]
-    r = subprocess.run(["git", "grep", "--untracked", "-lwF", *args], cwd=R.ROOT, capture_output=True, text=True)
-    if r.returncode == 0:
-        print("an old key is still named in (not rewritten):\n  " + "\n  ".join(r.stdout.split()))
+    r = _git("grep", "--untracked", "-lwF", *args)
+    if r is None:
+        print(f"other files were not searched for old keys: {NO_GIT}")
+    elif r.returncode == 0:
+        found = r.stdout.decode("utf-8", "backslashreplace").splitlines()
+        print("an old key is still named in (not rewritten):\n  " + "\n  ".join(found))
     elif r.returncode != 1:
-        print(f"other files were not searched for old keys: git grep: {r.stderr.strip()}")
+        print(f"other files were not searched for old keys: git grep: {r.stderr.decode('utf-8', 'replace').strip()}")

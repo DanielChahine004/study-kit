@@ -388,8 +388,11 @@ def test_purpose_plan_covers_the_paper(paper):
 # --- build and venue -------------------------------------------------------------------
 
 def _clean_log(paper, log):
-    bad = re.findall(r"LaTeX Warning: (?:Reference|Citation) `[^']+' (?:on page \d+ )?undefined[^\n]*"
-                     r"|LaTeX Warning: Label `[^']+' multiply defined", log)
+    # TeX breaks its log at 79 columns. natbib says "Package natbib Warning:", biblatex quotes the key 'so'
+    whole = re.sub(r"(?m)^(.{79})\n", r"\1", log)
+    bad = re.findall(r"(?:LaTeX|Package \w+) Warning: (?:Reference|Citation) [`'][^']+' (?:on page \d+ )?undefined[^\n]*"
+                     r"|(?:LaTeX|Package \w+) Warning: There were undefined (?:references|citations)\."
+                     r"|LaTeX Warning: Label `[^']+' multiply defined", whole)
     assert not bad, f"{paper}: " + "; ".join(sorted(set(bad)))
     limit = _CFG["checks"]["overfull_pt"]
     over = [(float(w), where) for w, where in re.findall(r"Overfull \\hbox \(([\d.]+)pt too wide\) (in [^\n]*)", log)
@@ -579,12 +582,30 @@ def _bibs():
     return [(R.PAPER, R.OUT)]
 
 
+def _or_fail(check, *args):
+    """The check's result; an input it cannot read fails the test with its one line."""
+    try:
+        return check(*args)
+    except SystemExit as e:
+        pytest.fail(str(e), pytrace=False)
+
+
+def _listed_dois():
+    """The list's entries with a DOI; none where the list cannot be read, which every test that reads it reports."""
+    try:
+        return [e for e in R.entries() if e[1]] if R.LIST.exists() else []
+    except R.Unreadable:
+        return []
+
+
 @pytest.mark.skipif(not R.STORE_KEYS, reason='kit.toml has no [references] source = "keys" or "store"')
 def test_cited_works_are_the_stores():
     """Every key a writeup cites is the paper store's key for that work, with the same DOI."""
+    typed = _or_fail(storerefs.source_problems)
     if not storerefs.here():
+        assert not typed, "\n".join(typed)
         pytest.skip(f"cited keys not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
-    bad = storerefs.key_problems()
+    bad = typed + _or_fail(storerefs.key_problems)
     assert not bad, "\n".join(bad)
 
 
@@ -596,7 +617,7 @@ def test_the_build_cites_only_keys_the_scanner_read(paper):
     bad = []
     for doc in config.documents(paper, _CFG):
         built(paper, doc)
-        bad += storerefs.build_problems(paper, _auxes[paper, doc])
+        bad += _or_fail(storerefs.build_problems, paper, _auxes[paper, doc])
     assert not bad, "\n".join(dict.fromkeys(bad))
 
 
@@ -605,7 +626,7 @@ def test_reference_list_is_the_stores():
     """Same keys and DOIs as the paper store gives for the cited keys, and no entry the store lacks."""
     if not storerefs.here():
         pytest.skip(f"references not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
-    bad = storerefs.problems()
+    bad = _or_fail(storerefs.problems)
     assert not bad, "\n".join([*bad, f"then: {storerefs.FIX}"])
 
 
@@ -670,7 +691,7 @@ def test_overrides_restyle_but_never_replace():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("key,doi,over", [e for e in R.entries() if e[1]] if R.LIST.exists() else [], ids=lambda v: v if isinstance(v, str) else "")
+@pytest.mark.parametrize("key,doi,over", _listed_dois(), ids=lambda v: v if isinstance(v, str) else "")
 @_refs
 def test_live_record_renders_as_cached(key, doi, over):
     """Every field, not only the title: an upstream correction to authors, year or pages fails."""

@@ -45,7 +45,7 @@ and "others"; titles are double-braced so their case is kept; arXiv DOIs
 (10.48550/arXiv.<id>) also carry eprint fields, and a misc entry gets a
 howpublished line so plain styles print the arXiv id or software version.
 """
-import html, json, pathlib, re, shlex, sys, unicodedata, urllib.request  # noqa: E401
+import functools, html, json, pathlib, re, shlex, sys, unicodedata, urllib.request  # noqa: E401
 
 from studykit import config
 
@@ -60,6 +60,22 @@ if SOURCE not in ("list", "store", "keys"):
 STORE_KEYS = SOURCE in ("keys", "store")   # every cited key is the paper store's key for that work
 if SOURCE == "keys":                       # the bibliography stays as written (by hand or from the list)
     SOURCE = "list"
+
+
+class Unreadable(ValueError):
+    """An input that cannot be read; its message names the file, and the line where one is known."""
+
+
+def readable(fn):
+    """fn, ending in one line and exit 1, not a traceback, on an input it cannot read."""
+    @functools.wraps(fn)
+    def run(*args, **kw):
+        """fn's result, or the exit."""
+        try:
+            return fn(*args, **kw)
+        except (Unreadable, OSError, UnicodeError) as e:
+            sys.exit(" ".join(str(e).split()))
+    return run
 
 
 def _bib():
@@ -116,12 +132,22 @@ def entries():
     out = []
     if SOURCE == "store" and not LIST.exists():
         sys.exit(f"no {LIST.name} yet: python -m studykit references --from-store")
-    for line in LIST.read_text().splitlines():
+    name = LIST.relative_to(ROOT) if LIST.is_relative_to(ROOT) else LIST
+    try:
+        lines = LIST.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError as e:
+        raise Unreadable(f"{name} is not UTF-8 (byte {e.start}): save it as UTF-8") from None
+    for n, line in enumerate(lines, 1):
         line = line.split(" #", 1)[0].strip()
         if not line or line.startswith("#"):
             continue
-        key, doi, *rest = shlex.split(line)
-        out.append((key, None if doi == "-" else doi, dict(r.split("=", 1) for r in rest)))
+        try:
+            key, doi, *rest = shlex.split(line)
+            over = dict(r.split("=", 1) for r in rest)
+        except ValueError:
+            raise Unreadable(f"{name}:{n}: cannot read {line!r}; a line is `key DOI field=value ...`, "
+                             "with - for no DOI") from None
+        out.append((key, None if doi == "-" else doi, over))
     return out
 
 

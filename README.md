@@ -47,7 +47,13 @@ repositories and the thesis hold the same rules and checks:
   kit.toml `[references] source = "store"` the list and the cache are generated instead, from a
   paperstore folder (`$PAPERSTORE`, else `../thesis-papers`):
   `python -m studykit references --from-store` takes each cited key's entry from it, `--adopt` moves a
-  paper's keys to the store's where the DOI is the same, and the tests hold the list to the store;
+  paper's keys to the store's where the DOI is the same, and the tests hold the list to the store
+  (`source = "keys"` leaves the bibliography as written and holds only its entries).
+  Limits of both: BibTeX and natbib papers built by the kit's build tests, one set of .bib files per
+  writeup. Refused: a typed `\bibitem` or `thebibliography`, a `filecontents` that writes a .bib, a
+  .bib outside the repository, a repeated field, an unreadable key. Not checked: biber and biblatex
+  refsections, multibib, chapterbib, and, without tectonic, what only a build shows. `--adopt` runs
+  no build: run the tests after it;
 - **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes
   `plan/overview.html` from `plan/overview.toml` (`overview example` prints a starter): one script-free file with open sections on top and folds
   below, made of text, bar charts, tables, pictures (also drawn at build time by a tracked script), comparisons,
