@@ -4,9 +4,11 @@ import html
 import math
 import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 from studykit.overview import (Bar, Bars, Block, CITED, Compare, CompareRow, END_SUP, SUP, Flow, Fold, Form, Grid,
-                               Image, Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, Value, bare, count_words)
+                               Image, Model, Picture, Scale, Section, Style, Table, Text, UNCOMMITTED, SOURCES, Value, bare,
+                               count_words)
 
 
 # The approved page shell.
@@ -19,16 +21,16 @@ h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:
 .r{display:grid;grid-template-columns:96px 1fr 62px;gap:6px;align-items:center;font-size:12.5px;margin:2px 0}
 .g{display:grid;grid-template-columns:76px 1fr 1fr;column-gap:14px;align-items:center;font-size:12px;line-height:17px}
 .g.hd{margin-top:8px;font-weight:700;line-height:1.25}.c{display:grid;grid-template-columns:1fr 44px;gap:4px;align-items:center}
-.t{display:block;height:10px}.t i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0}.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.t{display:block;height:10px;position:relative}.t b{position:absolute;top:-2px;bottom:-2px;border-left:2px solid #1b1b1b}.t i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0}.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .sub{font-size:12px;color:#444;margin:4px 0 1px}
 .key{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.key i{display:inline-block;width:10px;height:10px;margin-right:4px}
 .cr{display:grid;grid-template-columns:96px 1fr;gap:6px;align-items:center;font-size:12.5px;margin:6px 0}.cb{position:relative}
 .cv{display:grid;grid-template-columns:1fr 62px;gap:6px;align-items:center;margin:1px 0}
 .tk{position:absolute;left:0;right:68px;top:0;bottom:0}.tk i{position:absolute;top:0;bottom:0;border-left:2px solid #1b1b1b}
-.tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.tl.lower{text-align:left}
+.tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.g .tl{margin-right:48px}.tl.lower{text-align:left}
 .hm{display:block;width:100%;max-height:420px;margin:4px 0}.lg{display:flex;gap:6px;align-items:center;font-size:12px}
 .lg i{display:block;flex:1;max-width:220px;height:10px}.ax{font-size:11.5px;color:#555}
-.lx{display:block;width:100%}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
+.lx{display:block;width:100%;max-width:252px;overflow:visible}.lx text{font-size:14.9px}.lx tspan{font-size:10.5px}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
 img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
 .pair img{width:100%;max-width:146px}
 summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
@@ -88,12 +90,24 @@ def paragraph(text: str, style: Style) -> str:
     return f'<p class="s">{rich(text)}</p>' if style == "small" else f"<p>{rich(text)}</p>"
 
 
-def render_bars(b: Bars) -> str:
-    track = lambda bar, colour: f'<span class="t"><i style="width:{bar.percent:.1f}%;background:{colour}"></i></span>'
+def said_target(target: Bar | None, measure: bool) -> str:
+    """A target in words; where a measure's chart or row has none, that it has none."""
+    if target is None:
+        return f'<span class="{TOOL}">no target set</span>' if measure else ""
+    return f'<span class="{TOOL}">target</span> {esc(target.shown)}'
+
+
+def render_bars(b: Bars, measure: bool) -> str:
+    def track(bar: Bar, colour: str, target: Bar | None) -> str:
+        tick = "" if target is None else f'<b style="left:{target.percent:.1f}%"></b>'
+        return f'<span class="t"><i style="width:{bar.percent:.1f}%;background:{colour}"></i>{tick}</span>'
+
     value = lambda bar: f'<span class="v">{esc(bar.shown)}</span>'
     if not b.grouped:
-        rows = "".join(f'<div class="r"><span class="l">{rich(r.label)}</span> {track(r.bars[0], r.colour)} '
+        rows = "".join(f'<div class="r"><span class="l">{rich(r.label)}</span> {track(r.bars[0], r.colour, b.targets[0])} '
                        f"{value(r.bars[0])}</div>" for r in b.rows)
+        if b.rows and (said := said_target(b.targets[0], measure)):
+            rows += f'<div class="tl">{said}</div>'
         title = f"<h4>{rich(b.titles[0])}</h4>" if b.titles[0] else ""
         return f'<div class="m">{title}{rows}</div>'
     columns = "" if len(b.titles) == 2 else f' style="grid-template-columns:76px repeat({len(b.titles)},1fr)"'
@@ -101,10 +115,12 @@ def render_bars(b: Bars) -> str:
     if b.head:
         out += f'<div class="g hd"{columns}><span></span>' + "".join(f"<span>{rich(t)}</span>" for t in b.titles) + "</div>"
     if b.rows:
+        ends = [said_target(t, measure) for t in b.targets]
+        ends = "<span></span> " + " ".join(f'<span class="tl">{s}</span>' for s in ends) if any(ends) else ""
         out += f'<div class="g"{columns}>' + "".join(
             f"<span>{rich(r.label)}</span> " + " ".join(
-                f'<span class="c">{track(bar, r.colour)} {value(bar)}</span>' for bar in r.bars)
-            for r in b.rows) + "</div>"
+                f'<span class="c">{track(bar, r.colour, t)} {value(bar)}</span>' for bar, t in zip(r.bars, b.targets))
+            for r in b.rows) + ends + "</div>"
     return out
 
 
@@ -112,26 +128,27 @@ def log_axis(r: CompareRow, colours: tuple[str, str]) -> str:
     """A row of a compare as dots on decade ticks (300 wide, 10 free at each end), its numbers under them."""
     first, last = r.decades
     x = lambda percent: f"{10 + 2.8 * percent:.1f}"
-    step = math.ceil((last - first) / 8)                  # at most nine labels
+    step = math.ceil((last - first) / 6)                  # at most seven labels, so that none touch
     out = ['<line x1="10" y1="24" x2="290" y2="24" stroke="#999"/>']
     for d in range(first, last + 1):
         at = x(100 * (d - first) / (last - first))
         out.append(f'<line x1="{at}" y1="21" x2="{at}" y2="27" stroke="#999"/>')
         if not (d - first) % step:
             power = str(d).replace("-", "\u2212")
-            out.append(f'<text x="{at}" y="37" font-size="10" text-anchor="middle" fill="#555">10'
+            out.append(f'<text x="{at}" y="40" font-size="10" text-anchor="middle" fill="#555">10'
                        f'<tspan baseline-shift="super" font-size="7">{power}</tspan></text>')
     if r.target is not None:
         at = x(r.target.percent)
         out.append(f'<line class="at" x1="{at}" y1="2" x2="{at}" y2="28" stroke="#1b1b1b" stroke-width="2"/>')
-    for bar, colour, y in zip((r.ours, r.other), colours, (10, 17)):
+    drawn = [(bar, colour) for bar, colour in zip((r.ours, r.other), colours) if bar is not None]
+    for (bar, colour), y in zip(drawn, (10, 17)):
         out.append(f'<circle cx="{x(bar.percent)}" cy="{y}" r="4" fill="{colour}"/>')
     said = "".join(f'<span><i style="background:{colour}"></i>{esc(bar.shown)}</span> '
-                   for bar, colour in zip((r.ours, r.other), colours))
-    return f'<svg class="lx" viewBox="0 0 300 40">{"".join(out)}</svg><div class="pt">{said}</div>'
+                   for bar, colour in drawn)
+    return f'<svg class="lx" viewBox="0 0 300 44">{"".join(out)}</svg><div class="pt">{said}</div>'
 
 
-def render_compare(c: Compare, legend: bool) -> str:
+def render_compare(c: Compare, legend: bool, measure: bool) -> str:
     def bar(b: Bar, colour: str) -> str:
         return (f'<div class="cv"><span class="t"><i style="width:{b.percent:.1f}%;background:{colour}"></i></span> '
                 f'<span class="v">{esc(b.shown)}</span></div>')
@@ -141,14 +158,14 @@ def render_compare(c: Compare, legend: bool) -> str:
     rows = ""
     for r in c.rows:
         unit = f" <span>({esc(r.unit)})</span>" if r.unit else ""
-        tick = target = ""
+        tick = ""
         if r.target is not None:
             tick = f'<span class="tk"><i style="left:{r.target.percent:.1f}%"></i></span>'
-            end = " lower" if c.better == "lower" else ""
-            target = f'<div class="tl{end}"><span class="{TOOL}">target</span> {esc(r.target.shown)}</div>'
+        end = " lower" if c.better == "lower" and r.target is not None else ""
+        target = f'<div class="tl{end}">{said}</div>' if (said := said_target(r.target, measure)) else ""
         rows += (f'<div class="cr"><span class="l">{rich(r.label)}{unit}</span> <div><div class="cb">'
                  + (log_axis(r, c.colours) if r.decades else
-                    f"{bar(r.ours, c.colours[0])}{bar(r.other, c.colours[1])}{tick}")
+                    f"{bar(r.ours, c.colours[0])}{bar(r.other, c.colours[1]) if r.other else ''}{tick}")
                  + f"</div>{target}</div></div>")
     key = f'<div class="key">{key}</div>' if legend else ""
     return f'<div class="m">{title}{key}{rows}</div>'
@@ -169,7 +186,7 @@ def shade(palette: tuple[str, ...], at: float) -> tuple[int, int, int]:
     return tuple(round(a + (b - a) * (where - k)) for a, b in zip(*ends))
 
 
-def render_grid(g: Grid) -> str:
+def render_grid(g: Grid, captioned: bool = True) -> str:
     palette, (w, h) = PALETTES[g.scale], CELL
     rects = []
     for y, row in enumerate(g.cells):
@@ -192,11 +209,19 @@ def render_grid(g: Grid) -> str:
         if label or said:
             axes.append(" ".join(x for x in (rich(label), said, arrow) if x))
     axes = f'<div class="ax">{" &#183; ".join(axes)}</div>' if axes else ""
-    return f'<div class="m">{title}{axes}{drawing}{legend}</div>'
+    caption = f'<p class="s">{esc(g.alt)}</p>' if captioned else ""
+    return f'<div class="m">{title}{axes}{drawing}{legend}{caption}</div>'
 
 
-def render_blocks(blocks: tuple[Block, ...], keyed: set | None = None) -> str:
-    """The elements of a section; `keyed` holds the compare legends it has already shown."""
+def normal(text: str) -> str:
+    """A text as compared for showing it once: case, spaces, emphasis marks and a final stop aside."""
+    return " ".join(bare(text).replace("*", "").split()).casefold().rstrip(".")
+
+
+def render_blocks(blocks: tuple[Block, ...], measure: bool, said: set[str], keyed: set | None = None) -> str:
+    """The elements of a section; `measure` says it is a measure's, `said` holds the texts it already shows (so a
+    map's caption is not said twice) and `keyed` the compare legends it has already shown."""
+    said = said | {normal(p) for b in blocks if isinstance(b, Text) for p in b.paragraphs}
     out, pair = [], []
     keyed = set() if keyed is None else keyed
 
@@ -214,12 +239,12 @@ def render_blocks(blocks: tuple[Block, ...], keyed: set | None = None) -> str:
             case Text():
                 out += [paragraph(p, b.style) for p in b.paragraphs]
             case Bars():
-                out.append(render_bars(b))
+                out.append(render_bars(b, measure))
             case Compare():
-                out.append(render_compare(b, (b.series, b.colours) not in keyed))
+                out.append(render_compare(b, (b.series, b.colours) not in keyed, measure))
                 keyed.add((b.series, b.colours))
             case Grid():
-                out.append(render_grid(b))
+                out.append(render_grid(b, normal(b.alt) not in said | {normal(b.title)}))
             case Table():
                 out.append("<table><tr>" + " ".join(f"<th>{rich(h)}</th>" for h in b.head) + "</tr>" + "".join(
                     "<tr>" + " ".join(f"<td>{rich(c)}</td>" for c in r) + "</tr>" for r in b.rows) + "</table>")
@@ -227,7 +252,7 @@ def render_blocks(blocks: tuple[Block, ...], keyed: set | None = None) -> str:
                 size = f' style="width:100%;max-width:{b.width}px"' if b.width else ""
                 out.append(f'{img(b.image, size)}<p class="s">{rich(b.caption)}</p>')
             case Fold():
-                out.append(f"<details><summary>{rich(b.summary)}</summary>{render_blocks(b.body, set(keyed))}</details>")
+                out.append(f"<details><summary>{rich(b.summary)}</summary>{render_blocks(b.body, measure, said, set(keyed))}</details>")
             case Flow():
                 items = []
                 for n, step in enumerate(b.steps):
@@ -247,7 +272,9 @@ def render_blocks(blocks: tuple[Block, ...], keyed: set | None = None) -> str:
 
 def render_section(s: Section, number: int | None) -> str:
     """One section as a card, a fold or the callout, with its date line and marker."""
-    mark = f'<span class="check">check the wording: {html.escape(", ".join(s.marks))}</span>' if s.marks else ""
+    badge = ("Wording not yet confirmed by the project's owner" if s.marks == ("not confirmed yet",)
+             else f"check the wording: {', '.join(s.marks)}")
+    mark = f'<span class="check">{html.escape(badge, quote=False)}</span>' if s.marks else ""
     dated = f"results saved {s.date}" if s.date else ""
     if s.objective_uncommitted and UNCOMMITTED not in s.date:
         dated = f"{dated} {UNCOMMITTED}".strip()
@@ -258,7 +285,9 @@ def render_section(s: Section, number: int | None) -> str:
         dated = f'<span class="{TOOL}">{html.escape(dated)}</span>'
     line = "; ".join(x for x in (note, dated) if x)
     line = f'<p class="d">{line}</p>' if line else ""
-    body = render_blocks(s.body)
+    if s.date and s.sources:
+        line += f'<p class="d"><span class="{TOOL}">From {html.escape(", ".join(s.sources))}</span></p>'
+    body = render_blocks(s.body, s.kind == "measure", {normal(s.title), normal(s.note)})
     if s.place == "gap":
         return f'<div class="gap">{mark}{line}{body}</div>'
     if s.place == "fold":
@@ -359,7 +388,9 @@ def render_html(model: Model) -> str:
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1">\n<title>{title}</title><style>{CSS}</style></head><body><main>\n'
             f"{headline(model)}\n{top}\n"
-            + (f'<div class="wide">\n{wide}\n</div>' if wide else "") + "</main></body></html>\n")
+            + (f'<div class="wide">\n{wide}\n</div>' if wide else "")
+            + f'<p class="d"><span class="{TOOL}">Full list of sources: <a href="{Path(SOURCES).name}">{SOURCES}</a></span></p>'
+            "</main></body></html>\n")
 
 
 def one_line(text: str) -> str:
@@ -397,5 +428,5 @@ def render_sources(model: Model) -> str:
             out.append("- " + "; ".join(parts))
         out += [f"- {p}" for p in s.pictures]
         out.append("")
-    out += ["## Measures of the Objective", ""] + [f"- {line}" for line in model.coverage]
+    out += ["## Measures of the Objective", ""] + [f"- {line.source_line()}" for line in model.coverage]
     return "\n".join(out) + "\n"

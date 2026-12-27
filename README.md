@@ -45,7 +45,7 @@ repositories and the thesis hold the same rules and checks:
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
   invented reference cannot enter it and a DOI that names another paper fails on its key;
 - **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes
-  `plan/overview.html` from `plan/overview.toml`: one script-free file with open sections on top and folds
+  `plan/overview.html` from `plan/overview.toml` (`overview example` prints a starter): one script-free file with open sections on top and folds
   below, made of text, bar charts, tables, pictures (also drawn at build time by a tracked script), comparisons,
   colour maps, folds and step flows. Every number is a placeholder for a
   fact, a row of a git-tracked result file or a cited value; it refuses typed numbers (names such as `3D` are
