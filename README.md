@@ -48,10 +48,12 @@ repositories and the thesis hold the same rules and checks:
   paperstore folder (`$PAPERSTORE`, else `../thesis-papers`):
   `python -m studykit references --from-store` takes each cited key's entry from it, `--adopt` moves a
   paper's keys to the store's where the DOI is the same, and the tests hold the list to the store
-  (`source = "keys"` leaves the bibliography as written and holds only its entries).
+  where a paper store is found (where none is, they skip and a push says so in its log; a `PAPERSTORE`
+  that holds none fails them). `source = "keys"` leaves the bibliography as written and holds only its
+  entries; `references --entry Key` prints a store entry ready to paste.
   Limits of both: BibTeX and natbib papers built by the kit's build tests, one set of .bib files per
   writeup. Refused: a typed `\bibitem` or `thebibliography`, a `filecontents` that writes a .bib, a
-  .bib outside the repository, a repeated field, an unreadable key. Not checked: biber and biblatex
+  .bib outside the repository, a repeated field, an unreadable key. Not checked: without a paper store, anything against it; biber and biblatex
   refsections, multibib, chapterbib, and, without tectonic, what only a build shows. `--adopt` runs
   no build: run the tests after it;
 - **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes

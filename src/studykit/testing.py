@@ -590,6 +590,13 @@ def _or_fail(check, *args):
         pytest.fail(str(e), pytrace=False)
 
 
+def _no_store(what):
+    """Skip where there is no paper store; fail where PAPERSTORE names a folder that holds none."""
+    if os.environ.get("PAPERSTORE"):
+        pytest.fail(f"PAPERSTORE={storerefs.S.STORE} holds no references.bib", pytrace=False)
+    pytest.skip(f"{what} not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
+
+
 def _listed_dois():
     """The list's entries with a DOI; none where the list cannot be read, which every test that reads it reports."""
     try:
@@ -604,7 +611,7 @@ def test_cited_works_are_the_stores():
     typed = _or_fail(storerefs.source_problems)
     if not storerefs.here():
         assert not typed, "\n".join(typed)
-        pytest.skip(f"cited keys not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
+        _no_store("cited keys")
     bad = typed + _or_fail(storerefs.key_problems)
     assert not bad, "\n".join(bad)
 
@@ -625,7 +632,7 @@ def test_the_build_cites_only_keys_the_scanner_read(paper):
 def test_reference_list_is_the_stores():
     """Same keys and DOIs as the paper store gives for the cited keys, and no entry the store lacks."""
     if not storerefs.here():
-        pytest.skip(f"references not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
+        _no_store("references")
     bad = _or_fail(storerefs.problems)
     assert not bad, "\n".join([*bad, f"then: {storerefs.FIX}"])
 

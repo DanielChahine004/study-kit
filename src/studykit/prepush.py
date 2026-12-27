@@ -39,7 +39,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import config, fetch
+from . import config, fetch, fresh
 
 ZERO = "0" * 40
 MARK = "# installed by study-kit (python -m studykit hooks install)"
@@ -234,6 +234,9 @@ def run_checks(root: str, sha: str, log: str) -> int:
         except (SystemExit, fetch.KitError) as e:
             say(f"refused: {e}")
             return 1
+        store, note = fresh.store_env(clone, root)
+        if note:
+            say(note)
         for name in todo:
             cmd, env, _ = table[name]
             prefix = prefixes[name]
@@ -242,6 +245,8 @@ def run_checks(root: str, sha: str, log: str) -> int:
                  # the user's caches stay (Tectonic's bundle: without it each draft downloads it again, minutes)
                  "XDG_CACHE_HOME": os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")}
             e.pop("PAPERSTORE", None)
+            if store:
+                e["PAPERSTORE"] = store
             say(f"== {name} ({env}): {cmd}")
             t = time.time()
             r = subprocess.run(cmd, shell=True, cwd=clone, env=e, stdout=out, stderr=subprocess.STDOUT)

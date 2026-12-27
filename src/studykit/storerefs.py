@@ -1,14 +1,19 @@
 r"""References taken from the paper store: kit.toml `[references] source = "store"`.
 
     python -m studykit references --from-store   rewrite report/references.txt, report/references.json
-                                                 and each writeup's references.bib for the keys it cites
+                                                 and each writeup's references.bib for the keys it cites;
+                                                 over files typed by hand it only lists what would change,
+                                                 until --replace
+    python -m studykit references --entry Key    print the store's entry, ready for a hand-written .bib
     python -m studykit references --adopt        one time: where a paper's key differs from the store's
-                                                 key for the same DOI, rewrite it in the .tex, list and .bib
+                                                 key for the same DOI, rewrite it in the citations of every
+                                                 .tex, .sty and .cls git tracks, and in the list and .bib
 
 The store (studykit.sources: $PAPERSTORE, else ../thesis-papers) holds the one record of each
 work: its references.bib entry and the DOI's record in records.json. An entry with a DOI becomes
-a list line with that DOI, and as overrides only the fields that say something other than the
-record; an entry with no DOI becomes overrides alone. The list and the cache are then rendered by
+a list line with that DOI, and as overrides only those of author, title, journal or booktitle,
+volume, number, pages, year and version that say something other than the record (every other
+printed field comes from the record); an entry with no DOI becomes overrides alone. The list and the cache are then rendered by
 studykit.references, so a clone without the store renders the same bibliography offline.
 
 Limits. The guarantee covers BibTeX and natbib papers built by the kit's build tests, with one set of
@@ -17,7 +22,8 @@ year), the build reads no other .bib and cites no key without an entry. Refused:
 into the source (\bibitem, thebibliography), a filecontents that writes a .bib, a .bib outside the
 repository, a repeated field, a citation whose key cannot be read. Not checked: biblatex's
 refsection and biber, multibib's and chapterbib's separate lists, a bibliography a macro builds from
-parts, and, where there is no tectonic, everything only a build shows. `--adopt` runs no build.
+parts, and, where there is no tectonic, everything only a build shows. Without a paper store nothing
+is compared with it (a push says so in its log). `--adopt` runs no build.
 """
 from __future__ import annotations
 
@@ -47,8 +53,8 @@ CACHE_HEADER = "Generated from the paper store by `python -m studykit references
 FIX = "python -m studykit references --from-store"
 # the order of an entry with no DOI; year last
 NO_DOI_FIELDS = ("author", "title", "journal", "booktitle", "edition", "series", "volume", "number", "pages",
-                 "publisher", "organization", "institution", "school", "address", "isbn", "url", "howpublished")
-BIBTEX_KIND = {"online": "misc", "report": "techreport", "thesis": "phdthesis"}
+                 "publisher", "organization", "institution", "school", "address", "isbn", "url", "howpublished", "version")
+BIBTEX_KIND = {"online": "misc", "software": "misc", "report": "techreport", "thesis": "phdthesis"}
 
 
 def norm_doi(value: str) -> Doi | None:
@@ -418,7 +424,8 @@ def overrides(e: StoreEntry, c: dict) -> dict[str, str]:
     mine = e.fields.get("journaltitle") or e.fields.get("journal") or e.fields.get("booktitle")
     if venue and mine and not _same(mine, c.get("container-title", "")):
         over[venue] = mine
-    for f, have in (("volume", c.get("volume")), ("number", c.get("issue")), ("pages", c.get("page") or c.get("article-number"))):
+    for f, have in (("volume", c.get("volume")), ("number", c.get("issue")), ("pages", c.get("page") or c.get("article-number")),
+                    ("version", c.get("version"))):
         if e.fields.get(f) and not _same(e.fields[f], str(have or "")):
             over[f] = _pages(e.fields[f]) if f == "pages" else e.fields[f]
     if _year(e) and _year(e) != str(R.year(c)):
@@ -454,8 +461,82 @@ def listed(e: StoreEntry, store: Store) -> Listed:
 # --- --from-store ---------------------------------------------------------------------
 
 @R.readable
-def generate() -> None:
-    """Write the list, the cache and each writeup's references.bib from the store; all or nothing."""
+def entry(keys: list[str]) -> None:
+    """Print each key's entry as --from-store would render it."""
+    if not keys:
+        sys.exit("studykit references --entry: name at least one key")
+    store = load()
+    missing = [k for k in keys if k not in store.entries]
+    if missing:
+        sys.exit(f"not in the paper store ({S.STORE}): {', '.join(missing)}; paperstore add <DOI>")
+    lines = [listed(store.entries[Key(k)], store) for k in keys]
+    print("\n".join(R.render_one(l.key, l.doi, l.over, l.record) for l in lines), end="")
+
+
+def _fields(text: str, where: str) -> dict[Key, dict[str, str]]:
+    """{key: {field: printed value}} of a .bib's text, the entry's type among them."""
+    return {e.key: {"type": e.kind, **e.fields} for e in parse_bib(text, where)}
+
+
+def _comments(text: str, mark: str) -> list[tuple[int, str]]:
+    """(line number, comment) of a hand-written file: in a list ("#") whole lines and trailing notes,
+    in a .bib ("%") whole lines."""
+    pattern = re.compile(r"(?:^\s*| )#(.*)" if mark == "#" else r"^\s*%(.*)")
+    found = ((n, pattern.search(line)) for n, line in enumerate(text.splitlines(), 1))
+    return [(n, m.group(1).strip()) for n, m in found if m and m.group(1).strip()]
+
+
+def _replaced(text: str, lines: list[Listed], bibs: dict[Path, str]) -> tuple[bool, list[str], int, int]:
+    """What writing `text` (the list) and `bibs` would do to the files there now: (whether any of them was
+    typed by hand, one line per printed field that would change and comment that would be lost, the
+    number of entries that would change, the number of comment lines lost)."""
+    hand, said, entries, lost, seen = False, [], set(), 0, set()
+    for out, new in bibs.items():
+        if not out.exists() or not (old := _read(out)).strip():
+            continue
+        typed = not old.startswith(R.STORE_HEADER.split(";")[0])
+        hand |= typed
+        after = _fields(new, _rel(out))
+        for key, was in _fields(old, _rel(out)).items():
+            seen.add(key)
+            now = after.get(key)
+            if now is None:
+                said.append(f"{key}: the entry would be removed from {_rel(out)}")
+                entries.add(key)
+            elif now != was:
+                said += [f"{key} {f}: {was.get(f, '(none)')} -> {now.get(f, '(none)')}"
+                         for f in [*was, *(f for f in now if f not in was)] if was.get(f) != now.get(f)]
+                entries.add(key)
+        if typed:
+            gone = [f"{_rel(out)}:{n}: comment would be lost: {c}" for n, c in _comments(old, "%") if c not in new]
+            said, lost = said + gone, lost + len(gone)
+    if R.LIST.exists() and not (old := _read(R.LIST).lstrip("\ufeff")).startswith(LIST_HEADER):
+        hand = True
+        notes = {c for _, c in _comments(text, "#")}
+        gone = [f"{_rel(R.LIST)}:{n}: comment would be lost: {c}" for n, c in _comments(old, "#") if c not in notes]
+        said, lost = said + gone, lost + len(gone)
+        new = {l.key: {"DOI": l.doi or "-", **l.over} for l in lines}
+        for key, doi, over in R.entries():
+            was = {"DOI": doi or "-", **over}
+            if key in seen or new.get(key) == was:      # a .bib above showed what the entry prints
+                continue
+            now = new.get(key)
+            said += [f"{key}: the entry would be removed from {_rel(R.LIST)}"] if now is None else [
+                f"{key} {f}: {was.get(f, '(none)')} -> {now.get(f, '(none)')}"
+                for f in [*was, *(f for f in now if f not in was)] if was.get(f) != now.get(f)]
+            entries.add(key)
+    return hand, list(dict.fromkeys(said)), len(entries), lost
+
+
+def _n(count: int, one: str, many: str) -> str:
+    """A count with its noun."""
+    return f"{count} {one if count == 1 else many}"
+
+
+@R.readable
+def generate(replace: bool = False) -> None:
+    """Write the list, the cache and each writeup's references.bib from the store; all or nothing. Over a
+    list or .bib typed by hand, where anything printed or any comment would change, only with `replace`."""
     store, outputs = load(), R.outputs()
     wanted = {p: cited_keys(p) for p in outputs}
     keys = sorted(set().union(*wanted.values()), key=lambda k: (k.lower(), k))
@@ -469,6 +550,14 @@ def generate() -> None:
     entries = [(l.key, l.doi, l.over) for l in lines]
     bibs = {out: R.render(p, entries, cache) for p, out in outputs.items() if wanted[p] or out.exists()}
     body = json.dumps(cache, indent=1, ensure_ascii=False)[1:].lstrip("\n")
+    hand, said, changed, lost = _replaced(text, lines, bibs)
+    if hand and said and not replace:
+        sys.exit("\n".join(said) + f"\n{_n(changed, 'entry', 'entries')} would change and "
+                 f"{_n(lost, 'comment line', 'comment lines')} would be lost; nothing written. These files were typed "
+                 "by hand: correct the store's entry and rerun, or keep the paper's wording with [references] "
+                 'source = "keys", or write over them with --from-store --replace.')
+    if said and hand:
+        print("\n".join(said))
     R.LIST.parent.mkdir(parents=True, exist_ok=True)
     R.CACHE.parent.mkdir(parents=True, exist_ok=True)
     R.LIST.write_text(text, encoding="utf-8")
@@ -477,7 +566,8 @@ def generate() -> None:
     for out, bib in bibs.items():
         out.write_text(bib, encoding="utf-8")
         print("wrote", out.relative_to(R.ROOT))
-    print(f"wrote {R.LIST.relative_to(R.ROOT)} and {R.CACHE.relative_to(R.ROOT)} ({len(lines)} entries from the store)")
+    print(f"wrote {R.LIST.relative_to(R.ROOT)} and {R.CACHE.relative_to(R.ROOT)} ({len(lines)} entries from the store); "
+          f"text changed in {_n(changed, 'entry', 'entries')}")
 
 
 # --- the check ------------------------------------------------------------------------
@@ -518,6 +608,12 @@ def source_problems() -> list[str]:
                     "cite each work and use \\bibliography" for at in s.typed]
             out += [f"{_at(f, text, at)}: filecontents writes {name} at build time, past the key check; "
                     "keep the .bib as a file" for at, name in s.writes]
+        if R._REF.get("source") == "keys":        # BibTeX ignores biblatex's names, as a pasted store entry has them
+            for f, e in bib_entries(paper):
+                out += [f"{_rel(f)}: {e.key} has {long} and no {short}, so BibTeX prints no {short}: "
+                        f"python -m studykit references --entry {e.key}"
+                        for long, short in (("date", "year"), ("journaltitle", "journal"))
+                        if long in e.fields and short not in e.fields]
     return list(dict.fromkeys(out))
 
 
@@ -554,7 +650,8 @@ def key_problems() -> list[str]:
             # a \claim names the store's key; until --adopt, the paper's own key carries its entry
             aliased = want in dois.values() and all(u.claim for u in uses if u.key == key)
             if key in cited and key not in works and not aliased:
-                out.append(f"{key}: cited, but no .bib entry of {paper} has it")
+                out.append(f"{key}: cited, but no .bib entry of {paper} has it: "
+                           f"python -m studykit references --entry {key}")
             if not want and not mine and key in works:
                 out += filter(None, [_differs(works[key], store.entries[key])])
             if want == mine or key not in dois and want in dois.values():
@@ -599,7 +696,7 @@ def build_problems(paper: str, aux: str) -> list[str]:
         if k not in seen:
             out.append(f"{k}: cited through a command or file the scanner does not read")
         if named and k not in held:
-            out.append(f"{k}: cited, but no .bib entry of {paper} has it")
+            out.append(f"{k}: cited, but no .bib entry of {paper} has it: python -m studykit references --entry {k}")
     return out
 
 
@@ -679,9 +776,19 @@ def _key_places(f: Path, text: str) -> Iterator[tuple[int, str]]:
                     yield at, word.split("/")[0].strip()
 
 
-def _old_keys_in(f: Path, text: str, olds: set[Key]) -> list[str]:
-    """file:line for each old key still written where a key can be."""
-    return [f"{_at(f, text, at)}: still names {word}" for at, word in _key_places(f, text) if word in olds] if olds else []
+def _old_keys_in(f: Path, text: str, olds: dict[Key, Key]) -> list[str]:
+    """"file:line: old -> new" for each old key still written where a key can be."""
+    return [f"{_at(f, text, at)}: {word} -> {olds[word]}" for at, word in _key_places(f, text) if word in olds] if olds else []
+
+
+def _tracked_sources() -> list[Path]:
+    """The .tex, .sty and .cls files git tracks in the repository; none outside git."""
+    r, root = _git("ls-files", "-z", "--cached"), R.ROOT.resolve()
+    if not r or r.returncode:
+        return []
+    found = [(R.ROOT / os.fsdecode(n)).resolve() for n in r.stdout.split(b"\0") if n]
+    return [f for f in found if f.suffix in (".tex", ".sty", ".cls") and f.name != "sources.tex"
+            and f.is_file() and f.is_relative_to(root)]
 
 
 class Terminated(BaseException):
@@ -773,18 +880,23 @@ def adopt() -> None:
     files = {p: sources_of(p, every=True) for p in writeups()}
     cited = {p: {Key(u.key) for _, s in files[p].values() for u in s.uses} for p in writeups()}
     names = {p: renames(store, entries[p]) for p in writeups()}
-    olds = {k for n in names.values() for k in n}
 
     kinds: dict[Path, tuple[str, set[str]]] = {}      # file -> (tex, bib or list; the writeups that use it)
     for p in writeups():
         for kind, found in (("tex", files[p]), ("bib", bib_files(p, files[p])),
                             ("list", [R.LIST.resolve()] if _listed_here(p) else [])):
             for f in found:
-                if f.is_relative_to(root) and f.suffix not in (".sty", ".cls"):
+                if f.is_relative_to(root):
                     kinds.setdefault(f, (kind, set()))[1].add(p)
+    for f in _tracked_sources():
+        kinds.setdefault(f, ("tex", set()))
+    # for a file no writeup reads: the renames every writeup agrees on
+    agreed = {old: new for n in names.values() for old, new in n.items()
+              if all(m.get(old, new) == new for m in names.values())
+              and not any(old in entries[q] and old not in names[q] for q in names)}
     changed: dict[Path, str] = {}
     for f, (kind, users) in kinds.items():
-        mine: dict[Key, Key] = {}
+        mine: dict[Key, Key] = {} if users else dict(agreed)
         for p in sorted(users):
             for old, new in names[p].items():
                 if mine.setdefault(old, new) != new or any(old in entries[q] and old not in names[q] for q in users):
@@ -809,9 +921,11 @@ def adopt() -> None:
         # a key a writeup keeps for its own work is no old key in the files only it uses
         users = kinds.get(f, ("", {p for p in writeups() if f in files[p]}))[1]
         keeps = {k for p in users for k in set(entries[p]) - set(names[p])}
-        bad += _old_keys_in(f, changed[f] if f in changed else _read(f), olds - keeps)
+        left_here = {old: new for n in names.values() for old, new in n.items() if old not in keeps}
+        bad += _old_keys_in(f, changed[f] if f in changed else _read(f), left_here)
     if bad:
-        sys.exit("nothing written; these would be left wrong or cannot be read:\n  " + "\n  ".join(dict.fromkeys(bad)))
+        sys.exit("nothing written; these would be left wrong or cannot be read:\n  " + "\n  ".join(dict.fromkeys(bad))
+                 + "\nWrite the new key there by hand (or delete the line), then rerun python -m studykit references --adopt.")
 
     _write_all(changed)
     done = {old: new for n in names.values() for old, new in n.items()}

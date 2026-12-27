@@ -18,7 +18,8 @@ python -m studykit sync       before the tests. kit.toml names the kit: write th
 python -m studykit overview check|build|confirm   a project's checked one-page overview (see overview.py)
 python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
 python -m studykit references [--fetch|--refresh]   references.bib from report/references.txt (see references.py)
-python -m studykit references --from-store | --adopt   the same from the paper store, for a repository with
+python -m studykit references --entry Key...   the store's entries, ready to paste into a hand-written .bib
+python -m studykit references --from-store [--replace] | --adopt   the same from the paper store, for a repository with
                               [references] source = "store"; --adopt moves its keys to the store's (see storerefs.py)
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
 python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
@@ -167,9 +168,10 @@ def sync():
 
 def references_cmd(args: list[str]) -> None:
     """`references`, refusing a flag it does not know."""
-    bad = sorted(set(args) - {"--fetch", "--refresh", "--from-store", "--adopt"})
+    flags = args[:args.index("--entry") + 1] if "--entry" in args else args   # --entry takes the keys after it
+    bad = sorted(set(flags) - {"--fetch", "--refresh", "--from-store", "--replace", "--adopt", "--entry"})
     if bad:
-        sys.exit(f"studykit references: unknown argument {bad}; --fetch, --refresh, --from-store or --adopt")
+        sys.exit(f"studykit references: unknown argument {bad}; --fetch, --refresh, --from-store [--replace], --adopt or --entry Key...")
     __import__("studykit.references", fromlist=["main"]).main(args)
 
 

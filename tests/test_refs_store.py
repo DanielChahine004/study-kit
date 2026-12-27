@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from studykit import fresh, prepush
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 STORE_BIB = r"""@article{Quell2001,
@@ -127,9 +129,11 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path / "repo"
 
 
-def run(root: Path, *args: str, store: Path | None = None) -> subprocess.CompletedProcess:
-    """Python on the kit's source in the fixture repository."""
+def run(root: Path, *args: str, store: Path | bool | None = None) -> subprocess.CompletedProcess:
+    """Python on the kit's source in the fixture repository; store=False leaves PAPERSTORE unset."""
     env = {**os.environ, "PYTHONPATH": str(SRC), "PAPERSTORE": str(store or root.parent / "store")}
+    if store is False:
+        del env["PAPERSTORE"]
     return subprocess.run([sys.executable, *args], cwd=root, env=env, capture_output=True, text=True)
 
 
@@ -260,7 +264,7 @@ def test_the_store_test_names_other_keys_and_missing_works(repo, listed, cites, 
 
 def test_without_the_store_the_store_test_skips_with_a_note(repo):
     ok(refs(repo, "--from-store"))
-    out = ok(inherited(repo, store=repo / "nowhere"))
+    out = ok(inherited(repo, store=False))
     assert "not checked against the paper store" in out
 
 
@@ -342,7 +346,7 @@ def test_with_source_keys_a_hand_written_bibliography_passes_and_stays(repo):
     body(repo, r"\cite{Quell2001}")
     out = ok(keys_test(repo))
     assert "1 passed" in out and bib(repo) == HAND
-    assert "not checked against the paper store" in ok(keys_test(repo, store=repo / "nowhere"))
+    assert "not checked against the paper store" in ok(keys_test(repo, store=False))
 
 
 # --- a review's inputs (28 Dec 2026): each passed wrongly before --------------------------
@@ -568,8 +572,6 @@ def test_a_named_bib_that_is_not_there_fails(repo: Path) -> None:
     (r"\textcquote{quell2001glow}{x} \cite{quell2001glow}", {}, "body.tex:1"),
     (r"\bibentry{quell2001glow}", {}, "body.tex:1"),
     (r"\blockcquote{quell2001glow}{x}", {}, "body.tex:1"),
-    (r"\nemo", {"paper/mine.sty": "\\newcommand{\\nemo}{\\cite{quell2001glow}}\n"}, "mine.sty:1"),
-    (r"x", {"notes/draft.tex": "\n\\cite{quell2001glow}\n"}, "notes/draft.tex:2"),
     (r"x", {"paper/references.bib": OLD + "@article{Marlo2003,\n  doi = {10.9999/second.2},\n  related = {quell2001glow}\n}\n"},
      "references.bib:6"),
 ])
@@ -913,3 +915,211 @@ def test_adopt_never_repoints_a_claim_that_names_a_store_key(repo: Path, claim: 
     before = prepared(repo, "\\cite{Marlo2003}\n" + claim,
                       {"paper/references.bib": OLD.replace("quell2001glow", "Marlo2003")})
     refused(repo, refs(repo, "--adopt"), before, "body.tex:2")
+
+
+# --- a fourth review: the kit used on real papers as an author would (28 Dec 2026) ----------
+
+SPEC_TASK = ("[workspace]\nname = \"t\"\n[tasks]\n"
+             f"test = \"PYTHONPATH={SRC} {sys.executable} -m pytest --pyargs studykit.testing -q -rs "
+             "-p no:cacheprovider -k cited_works\"\n")
+NOT_CHECKED = "citations not checked against the paper store: none found; set PAPERSTORE"
+
+
+def pushed(tmp_path: Path, monkeypatch, cite: str, toml: str = KEYS_TOML, task: str = SPEC_TASK) -> tuple[Path, str]:
+    """A committed paper repository with a pre-push check, and the commit; no store beside it."""
+    monkeypatch.delenv("PAPERSTORE", raising=False)
+    r = tmp_path / "work" / "repo"
+    hand = HAND + "@article{Nemo2010,\n  doi = {10.9999/absent.3}\n}\n"
+    write(r, {"kit.toml": toml + "\n[prepush]\nchecks = [\"test\"]\n", "pixi.toml": task, "pixi.lock": "lock\n",
+              "paper/main.tex": MAIN, "paper/sections/body.tex": cite + "\n", "paper/references.bib": hand,
+              ".gitignore": ".pixi/\n"})
+    (r / ".pixi/envs/default/bin").mkdir(parents=True)
+    subprocess.run("git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm one",
+                   shell=True, cwd=r, check=True)
+    return r, subprocess.run(["git", "rev-parse", "HEAD"], cwd=r, capture_output=True, text=True).stdout.strip()
+
+
+def fixture_store(at: Path) -> None:
+    """The invented store at a folder."""
+    write(at, {"references.bib": STORE_BIB, "records.json": json.dumps(RECORDS)})
+
+
+def checks(r: Path, sha: str) -> tuple[int, str]:
+    """The push's checks: exit code and log."""
+    log = r.parent / "push.log"
+    return prepush.run_checks(str(r), sha, str(log)), log.read_text()
+
+
+@pytest.mark.parametrize("where", ["sibling", "env", "relative"])
+def test_a_push_checks_the_citations_against_the_pushing_checkouts_store(tmp_path, monkeypatch, where) -> None:
+    r, sha = pushed(tmp_path, monkeypatch, r"\cite{Nemo2010}")
+    fixture_store(r.parent / ("thesis-papers" if where == "sibling" else "elsewhere"))
+    if where != "sibling":
+        monkeypatch.setenv("PAPERSTORE", str(r.parent / "elsewhere") if where == "env" else "../elsewhere")
+    monkeypatch.chdir(r)
+    code, log = checks(r, sha)
+    assert code != 0 and "paperstore add 10.9999/absent.3" in log and NOT_CHECKED not in log, log
+
+
+def test_a_push_of_right_keys_passes_with_the_store(tmp_path, monkeypatch) -> None:
+    r, sha = pushed(tmp_path, monkeypatch, r"\cite{Quell2001}")
+    write(r, {"paper/references.bib": HAND})
+    subprocess.run("git -c user.name=t -c user.email=t@t commit -qam two", shell=True, cwd=r, check=True)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=r, capture_output=True, text=True).stdout.strip()
+    fixture_store(r.parent / "thesis-papers")
+    code, log = checks(r, sha)
+    assert code == 0 and "1 passed" in log and NOT_CHECKED not in log, log
+
+
+def test_a_push_without_a_store_goes_on_and_says_so(tmp_path, monkeypatch) -> None:
+    r, sha = pushed(tmp_path, monkeypatch, r"\cite{Nemo2010}")
+    code, log = checks(r, sha)
+    assert code == 0 and log.count(NOT_CHECKED) == 1, log
+
+
+def test_a_push_with_a_wrong_paperstore_is_refused(tmp_path, monkeypatch) -> None:
+    r, sha = pushed(tmp_path, monkeypatch, r"\cite{Quell2001}")
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setenv("PAPERSTORE", str(tmp_path / "empty"))
+    code, log = checks(r, sha)
+    assert code != 0 and str(tmp_path / "empty") in log, log
+
+
+def test_a_push_of_a_list_mode_repository_gets_no_store(tmp_path, monkeypatch) -> None:
+    r, sha = pushed(tmp_path, monkeypatch, "x", toml="[papers.paper]\n",
+                    task="[workspace]\nname = \"t\"\n[tasks]\ntest = 'test -z \"$PAPERSTORE\"'\n")
+    fixture_store(r.parent / "thesis-papers")
+    monkeypatch.setenv("PAPERSTORE", str(r.parent / "thesis-papers"))
+    code, log = checks(r, sha)
+    assert code == 0 and NOT_CHECKED not in log, log
+
+
+@pytest.mark.parametrize("toml,store,want", [(KEYS_TOML, True, "thesis-papers"), (KEYS_TOML, False, NOT_CHECKED),
+                                             ("[papers.paper]\n", True, "[]")])
+def test_a_fresh_clone_gets_the_store_only_in_a_store_mode(tmp_path, monkeypatch, toml, store, want) -> None:
+    r, _ = pushed(tmp_path, monkeypatch, "x", toml=toml)
+    if store:
+        fixture_store(r.parent / "thesis-papers")
+    code, out = fresh.run(r, 'echo "[$PAPERSTORE]"')
+    assert code == 0 and want in out, out
+
+
+@pytest.mark.parametrize("test", ["cited_works_are_the_stores", "reference_list_is_the_stores"])
+def test_a_paperstore_that_holds_no_store_fails(repo: Path, test: str) -> None:
+    ok(refs(repo, "--from-store"))
+    r = run(repo, "-m", "pytest", "--pyargs", "studykit.testing", "-q", "-p", "no:cacheprovider", "-k", test,
+            store=repo / "nowhere")
+    assert r.returncode != 0 and str(repo / "nowhere") in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("entry,says", [
+    ("@article{Quell2001,\n  title = {Glow},\n  date = {2001},\n  doi = {10.9999/glow.1}\n}\n", "date and no year"),
+    ("@article{Quell2001,\n  title = {Glow},\n  journaltitle = {J},\n  year = {2001},\n  doi = {10.9999/glow.1}\n}\n",
+     "journaltitle and no journal"),
+])
+def test_a_pasted_store_entry_that_prints_short_fails(repo: Path, entry: str, says: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": entry})
+    body(repo, r"\cite{Quell2001}")
+    for s in (says, "Quell2001", "paper/references.bib"):
+        keys_fail(repo, s)
+
+
+def test_entry_prints_the_stores_entry_ready_to_paste(repo: Path) -> None:
+    assert ok(refs(repo, "--entry", "Quell2001", "Osk1990")) == QUELL + "\n" + OSK
+    r = refs(repo, "--entry", "Nemo2010")
+    assert r.returncode == 1 and "Nemo2010" in r.stderr and "Traceback" not in r.stderr, r.stderr
+
+
+def test_the_missing_entry_message_names_the_command(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\cite{Quell2001,Osk1990}")
+    keys_fail(repo, "no .bib entry of paper has it: python -m studykit references --entry Osk1990")
+
+
+def software(repo: Path, entry: str, kind: str = "software") -> str:
+    """The bibliography --from-store renders for one invented tool."""
+    (repo.parent / "store/references.bib").write_text("@software{Marlo2020,\n  author = {Marlo, Ben},\n"
+                                                      f"  title = {{A Tool}},\n  date = {{2020}},\n  {entry}\n}}\n")
+    record = _record("A Tool", [("Marlo", "Ben")], 2020)
+    record.update(type=kind, **({"publisher": "Nobody"} if "nopublisher" not in entry else {}))
+    del record["container-title"]
+    (repo.parent / "store/records.json").write_text(json.dumps({"10.9999/tool.4": record}))
+    body(repo, r"\cite{Marlo2020}")
+    ok(refs(repo, "--from-store"))
+    return bib(repo)
+
+
+@pytest.mark.parametrize("entry,says,lacks", [
+    ("version = {1.2},\n  doi = {10.9999/tool.4}", ["howpublished = {Nobody, version 1.2}", "version = {1.2}"], []),
+    ("doi = {10.9999/tool.4}", ["howpublished = {Nobody}"], ["version"]),
+    ("note = {nopublisher},\n  doi = {10.9999/tool.4}", [], ["version", "howpublished"]),
+    ("version = {1.2}", ["howpublished = {version 1.2}"], []),
+])
+def test_software_prints_its_version_and_no_empty_label(repo: Path, entry, says, lacks) -> None:
+    text = software(repo, entry).split("\n\n", 1)[1]                  # the entries, not the header
+    assert all(s in text for s in says) and not any(s in text for s in lacks), text
+
+
+def test_a_version_override_reaches_a_hand_listed_tool(repo: Path) -> None:
+    (repo / "kit.toml").write_text("[papers.paper]\n")
+    record = {"type": "software", "title": "A Tool", "publisher": "Nobody", "issued": {"date-parts": [[2020]]},
+              "author": [{"family": "Marlo", "given": "Ben"}]}
+    write(repo, {"report/references.txt": "Marlo2020 10.9999/tool.4 version=2.0\n",
+                 "report/references.json": json.dumps({"10.9999/tool.4": record})})
+    ok(refs(repo))
+    assert "howpublished = {Nobody, version 2.0}" in bib(repo)
+
+
+HAND_LIST = "# keep this remark\nQuell2001 10.9999/glow.1  # checked by hand\nMarlo2003 10.9999/second.2\nOsk1990 - type=book year=1990\n"
+HAND_BIB = ("% my own remark\n" + QUELL.replace("Glow of Invented Crystals", "Glow of invented crystals")
+            .replace("van der Berg", "van der Bérg") + MARLO + OSK)
+
+
+def test_from_store_writes_nothing_over_hand_corrections(repo: Path) -> None:
+    write(repo, {"report/references.txt": HAND_LIST, "paper/references.bib": HAND_BIB})
+    r = refs(repo, "--from-store")
+    said = r.stdout + r.stderr
+    assert r.returncode == 1 and "Traceback" not in said, said
+    for s in ("Quell2001 title: {Glow of invented crystals} -> {Glow of Invented Crystals}", "Bérg", "keep this remark",
+              "checked by hand", "my own remark", 'source = "keys"', "--replace", "nothing written"):
+        assert s in said, (s, said)
+    assert "Marlo2003 title" not in said
+    assert bib(repo) == HAND_BIB and (repo / "report/references.txt").read_text() == HAND_LIST
+    assert not (repo / "report/references.json").exists()
+    assert "1 entry" in said
+    ok(refs(repo, "--from-store", "--replace"))
+    assert "Glow of Invented Crystals" in bib(repo)
+
+
+def test_a_regeneration_counts_the_entries_that_changed(repo: Path) -> None:
+    ok(refs(repo, "--from-store"))
+    assert "text changed in 0 entries" in ok(refs(repo, "--from-store"))
+    store = repo.parent / "store/references.bib"
+    store.write_text(store.read_text().replace("pages = {10--19}", "pages = {10--18}"))
+    assert "text changed in 1 entry" in ok(refs(repo, "--from-store"))
+
+
+DRAFT = "\\cite{quell2001glow}\\claim*{Quell2001/a1}\n% \\cite{quell2001glow}\n"
+
+
+def test_adopt_renames_in_every_tracked_source(repo: Path) -> None:
+    prepared(repo, "x", {"plan/draft.tex": DRAFT, "tools/mine.sty": "\\newcommand{\\n}{\\citep{quell2001glow}}\n"})
+    ok(refs(repo, "--adopt"))
+    assert (repo / "plan/draft.tex").read_text() == DRAFT.replace("\\cite{quell2001glow}\\", "\\cite{Quell2001}\\")
+    assert (repo / "tools/mine.sty").read_text() == "\\newcommand{\\n}{\\citep{Quell2001}}\n"
+
+
+def test_adopt_leaves_an_untracked_source_and_says_the_remedy(repo: Path) -> None:
+    before = prepared(repo, "x")
+    write(repo, {"notes/draft.tex": "\n\\cite{quell2001glow}\n"})
+    before["notes/draft.tex"] = b"\n\\cite{quell2001glow}\n"
+    r = refs(repo, "--adopt")
+    refused(repo, r, before, "notes/draft.tex:2: quell2001glow -> Quell2001")
+    assert r.stderr.strip().splitlines()[-1].startswith("Write the new key"), r.stderr
+
+
+def test_adopt_lists_what_it_cannot_rewrite_with_the_new_key(repo: Path) -> None:
+    before = prepared(repo, r"\textcquote{quell2001glow}{x}")
+    r = refs(repo, "--adopt")
+    refused(repo, r, before, "paper/sections/body.tex:1: quell2001glow -> Quell2001")
+    assert r.stderr.strip().splitlines()[-1].startswith("Write the new key"), r.stderr
