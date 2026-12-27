@@ -172,7 +172,10 @@ def snapshot_cmd(args):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
-    {"status": lambda: print(status_line()), "rules": lambda: rules_cmd(sys.argv[2:]), "bump": bump, "sync": sync,
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+        sys.exit(0)
+    commands = {"status": lambda: print(status_line()), "rules": lambda: rules_cmd(sys.argv[2:]), "bump": bump, "sync": sync,
      "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
      "overview": lambda: sys.exit(__import__("studykit.overview", fromlist=["main"]).main(sys.argv[2:])),
      "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:]),
@@ -181,4 +184,7 @@ if __name__ == "__main__":
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
      "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),
      "edits": lambda: sys.exit(edits.main(sys.argv[2:])),
-     "hooks": lambda: sys.exit(__import__("studykit.prepush", fromlist=["main"]).main(sys.argv[2:] or ["status"]))}[cmd]()
+     "hooks": lambda: sys.exit(__import__("studykit.prepush", fromlist=["main"]).main(sys.argv[2:] or ["status"]))}
+    if cmd not in commands:
+        sys.exit(f"studykit: unknown command {cmd!r}; one of {', '.join(sorted(commands))} (`python -m studykit --help` describes them)")
+    commands[cmd]()

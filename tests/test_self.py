@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1034,3 +1035,15 @@ def test_the_register_command_writes_a_report_and_the_annex_turns_a_rule_off(tmp
     G.main(["p"])
     text = (tmp_path / "report/register-p.md").read_text()
     assert "## R4" not in text and "## R5" not in text and "## R1" in text and "takes out (`Register off:` in report/writing-terms.md): R4, R5" in text
+
+
+@pytest.mark.parametrize("arg", ["--help", "-h", "help"])
+def test_the_command_line_prints_its_help(arg):
+    # `python -m studykit --help` raised KeyError '--help' up to 1.28.0
+    r = subprocess.run([sys.executable, "-m", "studykit", arg], capture_output=True, text=True)
+    assert r.returncode == 0 and "python -m studykit move" in r.stdout and not r.stderr, r.stderr
+
+
+def test_an_unknown_command_is_named_with_the_way_to_the_list():
+    r = subprocess.run([sys.executable, "-m", "studykit", "nosuch"], capture_output=True, text=True)
+    assert r.returncode == 1 and "unknown command 'nosuch'" in r.stderr and "--help" in r.stderr and "Traceback" not in r.stderr

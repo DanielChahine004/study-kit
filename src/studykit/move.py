@@ -75,6 +75,24 @@ def pinned_in_pixi(text: str) -> bool:
     return any("study-kit" in t.get("pypi-dependencies", {}) for t in tables)
 
 
+def tables_of(m: dict) -> list[tuple[str, dict]]:
+    """(header prefix, table) for pixi.toml's top level ("") and each feature ("feature.NAME.")."""
+    return [("", m), *((f"feature.{k}.", v) for k, v in m.get("feature", {}).items())]
+
+
+def home(m: dict) -> str:
+    """The header prefix of the part of pixi.toml that carries the kit: "" for the top level, "feature.NAME."
+    when the kit's pin (before the migration) or its activation script (after it) sits in a feature, as in a
+    repository whose environments leave the default feature out. More than one such part raises."""
+    for what, found in (("pins study-kit", [p for p, t in tables_of(m) if "study-kit" in t.get("pypi-dependencies", {})]),
+                        ("activates the kit", [p for p, t in tables_of(m) if ACTIVATE in t.get("activation", {}).get("scripts", [])])):
+        if len(found) > 1:
+            raise SystemExit(f"study-kit move: pixi.toml {what} in {len(found)} places ({', '.join(f'[{p}...]' for p in found)}); keep one by hand")
+        if found:
+            return found[0]
+    return ""
+
+
 def norm(name: str) -> str:
     """A package name as the index compares it."""
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -110,20 +128,22 @@ def raised(spec: str, need: str) -> str | None:
 
 def updated_pixi(text: str, pyproject: str) -> tuple[str, list[str]]:
     """(pixi.toml's text, what changed): the kit's dependencies, extras included (read from the fetched
-    kit's pyproject.toml), that are missing are added to [pypi-dependencies] and lower ones raised."""
+    kit's pyproject.toml), that are missing are added to the pypi-dependencies of the part that carries the
+    kit (see home) and lower ones raised. A dependency any part of the file already names is not added."""
     project = tomllib.loads(pyproject)["project"]
     needs = list(project.get("dependencies", []))
     for extra in project.get("optional-dependencies", {}).values():
         needs += extra
     m = tomllib.loads(text)
+    pre = home(m)
     add, notes = [], []
     for need in needs:
         got = re.fullmatch(r"\s*([A-Za-z0-9._-]+)\s*(?:>=\s*([0-9.]+))?\s*", need)
         if not got:
             raise SystemExit(f"study-kit move: cannot read the kit's requirement {need!r} (name or name>=X only)")
         name, floor = got.groups()
-        have = [(t, key, v) for t in ("dependencies", "pypi-dependencies") for key, v in m.get(t, {}).items()
-                if norm(key) == norm(name)]
+        have = [(p + t, key, v) for p, part in tables_of(m) for t in ("dependencies", "pypi-dependencies")
+                for key, v in part.get(t, {}).items() if norm(key) == norm(name)]
         if not have:
             add.append(f'{name} = "{f">={floor}" if floor else "*"}"\n')
             notes.append(f"added {name}{f'>={floor}' if floor else ''}")
@@ -135,7 +155,7 @@ def updated_pixi(text: str, pyproject: str) -> tuple[str, list[str]]:
             new = raised(spec, floor)
             if new == spec:
                 continue
-            head = re.search(rf"(?m)^\[{table}\][ \t]*(#.*)?\n", text)
+            head = re.search(rf"(?m)^\[{re.escape(table)}\][ \t]*(#.*)?\n", text)
             if head and new and isinstance(value, str):
                 end = re.search(r"(?m)^\[", text[head.end():])
                 stop = head.end() + end.start() if end else len(text)
@@ -147,40 +167,43 @@ def updated_pixi(text: str, pyproject: str) -> tuple[str, list[str]]:
             raise SystemExit(f"study-kit move: the kit needs {name}>={floor} but pixi.toml [{table}] has {spec!r}; "
                              "raise it by hand, commit and move again")
     if add:
-        head = re.search(r"(?m)^\[pypi-dependencies\][ \t]*(#.*)?\n", text)
+        head = re.search(rf"(?m)^\[{re.escape(pre)}pypi-dependencies\][ \t]*(#.*)?\n", text)
         if head:
             text = text[:head.end()] + "".join(add) + text[head.end():]
-        elif "pypi-dependencies" not in m:
-            text = text.rstrip("\n") + "\n\n[pypi-dependencies]\n" + "".join(add)
+        elif "pypi-dependencies" not in dict(tables_of(m))[pre]:
+            text = text.rstrip("\n") + f"\n\n[{pre}pypi-dependencies]\n" + "".join(add)
         else:
-            raise SystemExit("study-kit move: pixi.toml has no [pypi-dependencies] header to add under")
+            raise SystemExit(f"study-kit move: pixi.toml has no [{pre}pypi-dependencies] header to add under")
     tomllib.loads(text)
     return text, notes
 
 
 def migrated_pixi(text: str) -> str:
-    """pixi.toml's text without the kit's pin in [pypi-dependencies], with the kit's activation script."""
+    """pixi.toml's text without the kit's pin, with the kit's activation script in the part that held the
+    pin: the top level, or the one feature that pinned it (so the environments that had the kit keep it)."""
     m = tomllib.loads(text)
-    if "study-kit" not in m.get("pypi-dependencies", {}):
-        raise SystemExit("pixi.toml pins study-kit in a feature; move it to [pypi-dependencies] first")
+    pre = home(m)
+    part = dict(tables_of(m))[pre]
+    if "study-kit" not in part.get("pypi-dependencies", {}):
+        raise SystemExit("pixi.toml does not pin study-kit in pypi-dependencies; nothing to migrate")
     text, n = re.subn(r"(?m)^study-kit[ \t]*=.*\n?", "", text)
     if n != 1:
         raise SystemExit("pixi.toml: the study-kit pin is not one `study-kit = ...` line; remove it by hand")
-    scripts = m.get("activation", {}).get("scripts")
+    scripts = part.get("activation", {}).get("scripts")
     if scripts is None:
         block = f'scripts = ["{ACTIVATE}"]\n'
-        at = re.search(r"(?m)^\[activation\][ \t]*(#.*)?\n", text)
+        at = re.search(rf"(?m)^\[{re.escape(pre)}activation\][ \t]*(#.*)?\n", text)
         if at:
             text = text[:at.end()] + block + text[at.end():]
         else:
-            sub = re.search(r"(?m)^\[activation\.", text)
+            sub = re.search(rf"(?m)^\[{re.escape(pre)}activation\.", text)
             i = sub.start() if sub else len(text)
-            text = text[:i] + ("" if sub else "\n") + f"[activation]\n{block}\n" + text[i:]
+            text = text[:i] + ("" if sub else "\n") + f"[{pre}activation]\n{block}\n" + text[i:]
     elif ACTIVATE not in scripts:
         raise SystemExit(f'pixi.toml already has activation scripts; add "{ACTIVATE}" to them by hand')
     # the old update task edits the pin that is gone
     text = re.sub(r"(?m)^kit-update[ \t]*=.*studykit bump.*$", 'kit-update = "python -m studykit move"', text)
-    out = tomllib.loads(text)
+    out = dict(tables_of(tomllib.loads(text)))[pre]
     if "study-kit" in out.get("pypi-dependencies", {}) or ACTIVATE not in out["activation"]["scripts"]:
         raise SystemExit("pixi.toml: the migration did not take; migrate it by hand")
     return text
