@@ -337,3 +337,161 @@ def test_with_source_keys_a_hand_written_bibliography_passes_and_stays(repo):
     out = ok(keys_test(repo))
     assert "1 passed" in out and bib(repo) == HAND
     assert "not checked against the paper store" in ok(keys_test(repo, store=repo / "nowhere"))
+
+
+# --- a review's inputs (28 Dec 2026): each passed wrongly before --------------------------
+
+NEMO = "@article{Nemo2010,\n  doi = {10.9999/absent.3}\n}\n"
+UNSEEN = {
+    "Citep": r"\Citep{Nemo2010}", "space-brace": r"\citep {Nemo2010}", "space-opt": r"\citep [p.~3]{Nemo2010}",
+    "newline-opt": "\\citep[see][p.~3]\n{Nemo2010}", "textcite": r"\textcite{Nemo2010}",
+    "url-percent": r"\url{http://x.y/a%20b} and \cite{Nemo2010}", "verb": r"\verb|%| and \cite{Nemo2010}",
+    "macro": r"\newcommand{\nk}{Nemo2010}\cite{\nk}", "opt-bracket": r"\citep[{[a]}]{Nemo2010}",
+    "citet-opt": r"\citet*[see][p. 3]{Nemo2010}", "citeauthor": r"\citeauthor{Nemo2010}", "nocite": r"\nocite{Nemo2010}",
+    "claimstar-only": r"\claim*{Nemo2010/a1}", "claim-space": r"\claim {Nemo2010/a1}",
+    "input-nobrace": r"\input extra", "subfile": r"\subfile{extra}",
+}
+
+
+@pytest.mark.parametrize("name", UNSEEN)
+def test_every_citation_form_is_seen(repo: Path, name: str) -> None:
+    write(repo, {"paper/extra.tex": "\\cite{Nemo2010}\n", "paper/references.bib": HAND + NEMO})
+    body(repo, r"\cite{Quell2001} " + UNSEEN[name])
+    says = "body.tex:1" if name == "macro" else "Nemo2010"
+    r = refs(repo, "--from-store")
+    assert r.returncode != 0 and says in r.stderr, r.stdout + r.stderr
+    write(repo, {"kit.toml": KEYS_TOML})
+    r = keys_test(repo)
+    assert r.returncode != 0 and says in r.stdout, r.stdout
+
+
+def keys_fail(root: Path, says: str) -> None:
+    """The "keys" test fails and says why."""
+    r = keys_test(root)
+    assert r.returncode != 0 and says in r.stdout.split("short test summary")[0], r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("hand,says", [
+    ("@article{Quell2001, title={Glow}, doi={10.9999/other.9}}\n", "10.9999/other.9"),
+    ("@article{Quell2001,\n  title = {Glow},\n  doi = {10.9999/other.9}}\n", "10.9999/other.9"),
+    ("@article{ Quell2001,\n  doi = {10.9999/other.9}\n}\n", "10.9999/other.9"),
+    ("@article {Quell2001,\n  doi = {10.9999/other.9}\n}\n", "10.9999/other.9"),
+    ("  @article{Quell2001,\n    doi = {10.9999/other.9}\n  }\n", "10.9999/other.9"),
+    (HAND.replace("glow.1", "other.9") + HAND, "twice"),
+])
+def test_keys_reads_every_bib_layout(repo: Path, hand: str, says: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": hand})
+    body(repo, r"\cite{Quell2001}")
+    keys_fail(repo, says)
+
+
+def test_keys_takes_a_doi_written_as_a_url(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND.replace("10.9999", "https://doi.org/10.9999")})
+    body(repo, r"\cite{Quell2001}")
+    assert "1 passed" in ok(keys_test(repo))
+
+
+@pytest.mark.parametrize("cite,hand,says", [
+    ("Quell2001", "@article{Quell2001,\n  title = {Other}\n}\n", "this repository gives no DOI"),
+    ("Osk1990", "@book{Osk1990,\n  doi = {10.9999/other.9}\n}\n", "the store's entry has no DOI"),
+])
+def test_keys_reports_a_doi_missing_on_one_side(repo: Path, cite: str, hand: str, says: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": hand})
+    body(repo, rf"\cite{{{cite}}}")
+    keys_fail(repo, says)
+
+
+def test_keys_passes_a_work_with_no_doi_on_both_sides(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": "@book{Osk1990,\n  title = {H}\n}\n"})
+    body(repo, r"\cite{Osk1990}")
+    assert "1 passed" in ok(keys_test(repo))
+
+
+OLD = "@article{quell2001glow,\n  doi = {10.9999/glow.1}\n}\n"
+OTHER = "@article{marlo03,\n  doi = {10.9999/second.2}\n}\n"
+
+
+def adopting(repo: Path, text: str, files: dict[str, str] | None = None, toml: str = "[papers.paper]\n"):
+    """A hand-written writeup under git, adopted."""
+    write(repo, {"kit.toml": toml, "paper/references.bib": OLD + OTHER, "paper/sections/body.tex": text + "\n",
+                 **(files or {})})
+    subprocess.run("git init -q && git add -A", shell=True, cwd=repo, check=True)
+    return refs(repo, "--adopt")
+
+
+def contents(root: Path) -> dict[str, bytes]:
+    return {str(f.relative_to(root)): f.read_bytes() for f in root.rglob("*") if f.is_file() and ".git" not in f.parts}
+
+
+@pytest.mark.parametrize("text,want", [
+    ("\\citep{marlo03,%\nquell2001glow}", "\\citep{Marlo2003,%\nQuell2001}"),
+    ("\\citep{marlo03, % second\n  quell2001glow}", "\\citep{Marlo2003, % second\n  Quell2001}"),
+    ("% \\citep{todo\n\\citep{quell2001glow} x", "% \\citep{todo\n\\citep{Quell2001} x"),
+    (r"\Citep{quell2001glow}", r"\Citep{Quell2001}"),
+    (r"\citep [p.~3]{quell2001glow}", r"\citep [p.~3]{Quell2001}"),
+])
+def test_adopt_rewrites_every_citation_form(repo: Path, text: str, want: str) -> None:
+    ok(adopting(repo, text))
+    assert (repo / "paper/sections/body.tex").read_text() == want + "\n"
+
+
+def test_adopt_rewrites_a_shared_input_and_a_crossref(repo: Path) -> None:
+    ok(adopting(repo, r"\input{../shared/x}", {
+        "shared/x.tex": "\\cite{quell2001glow}\n",
+        "paper/references.bib": OLD + "@inproceedings{Zed,\n  crossref = {quell2001glow}\n}\n"}))
+    assert (repo / "shared/x.tex").read_text() == "\\cite{Quell2001}\n"
+    assert "crossref = {Quell2001}" in bib(repo)
+
+
+@pytest.mark.parametrize("text", [r"\newcommand{\mc}[1]{\cite{#1}}\mc{quell2001glow}",
+                                  r"\newcommand{\nk}{quell2001glow}\cite{quell2001glow}\cite{\nk}",
+                                  r"\let\mc\cite \mc{quell2001glow}"])
+def test_adopt_writes_nothing_where_a_cite_cannot_be_read(repo: Path, text: str) -> None:
+    r = adopting(repo, text)
+    before = {"paper/references.bib": (OLD + OTHER).encode(), "paper/sections/body.tex": (text + "\n").encode()}
+    assert r.returncode != 0 and "body.tex:1" in r.stderr, r.stdout + r.stderr
+    assert {k: contents(repo)[k] for k in before} == before
+
+
+@pytest.mark.parametrize("files", [
+    {"paper/references.bib": OLD + "@article{Quell2001,\n  title = {Different work}\n}\n"},
+    {"paper/references.bib": OLD,
+     "report/references.txt": "quell2001glow 10.9999/glow.1\nQuell2001 - type=book title=Other year=2001\n"},
+])
+def test_adopt_never_merges_into_a_key_with_no_doi(repo: Path, files: dict[str, str]) -> None:
+    r = adopting(repo, r"\cite{quell2001glow}", files)
+    assert r.returncode != 0 and "Quell2001" in r.stderr, r.stdout + r.stderr
+    assert {k: contents(repo)[k].decode() for k in files} == files
+
+
+def test_adopt_allows_another_writeup_to_cite_the_stores_key_already(repo: Path) -> None:
+    ok(adopting(repo, r"\cite{quell2001glow}", {"second/main.tex": MAIN, "second/sections/body.tex": "\\cite{Quell2001}\n",
+                                                 "second/references.bib": HAND}, toml="[papers.paper]\n[papers.second]\n"))
+    assert (repo / "paper/sections/body.tex").read_text() == "\\cite{Quell2001}\n"
+    assert bib(repo, "second") == HAND
+
+
+@pytest.mark.parametrize("entry", [OLD.replace("10.9999", "https://doi.org/10.9999"),
+                                   "@article{quell2001glow, doi={10.9999/glow.1}}\n"])
+def test_adopt_matches_a_doi_url_and_a_one_line_entry(repo: Path, entry: str) -> None:
+    assert "quell2001glow -> Quell2001" in ok(adopting(repo, r"\cite{quell2001glow}", {"paper/references.bib": entry}))
+
+
+def test_adopt_names_the_cited_keys_with_no_known_doi(repo: Path) -> None:
+    out = ok(adopting(repo, r"\cite{quell2001glow,nodoi99}", {"paper/references.bib": OLD + "@misc{nodoi99,\n  title={t}\n}\n"}))
+    assert "no DOI" in out and "nodoi99" in out.split("no DOI")[1]
+
+
+def test_adopt_keeps_each_files_line_endings(repo: Path) -> None:
+    write(repo, {"kit.toml": "[papers.paper]\n"})
+    (repo / "paper/sections/body.tex").write_bytes(b"a\r\n\\cite{quell2001glow}\r\nb\r")
+    (repo / "paper/references.bib").write_bytes(OLD.replace("\n", "\r\n").encode())
+    ok(refs(repo, "--adopt"))
+    assert (repo / "paper/sections/body.tex").read_bytes() == b"a\r\n\\cite{Quell2001}\r\nb\r"
+    assert (repo / "paper/references.bib").read_bytes() == OLD.replace("quell2001glow", "Quell2001").replace("\n", "\r\n").encode()
+
+
+def test_nocite_all_names_the_mode_in_use(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\nocite{*}")
+    keys_fail(repo, 'source = "keys", cite each key')
