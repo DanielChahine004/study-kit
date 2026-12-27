@@ -70,6 +70,7 @@ ACRONYM = re.compile(r"(?<!\w)([A-Za-z]*[A-Z][A-Za-z]*[A-Z][A-Za-z0-9]*?)s?(?!\w
 UNIT = re.compile(r"\d( ?)(mm|cm|nm|um|m|ps|ns|keV|MeV|GeV|eV|kHz|MHz|GHz|Hz|MBq|Bq)(?!\w)")
 REF = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref|pageref|suppref|extref)\{([^}]*)\}")
 _logs = {}
+_auxes = {}      # the .aux files of the same builds
 
 
 # --- reading a paper -------------------------------------------------------------------
@@ -112,9 +113,11 @@ def built(paper, doc="main.tex"):
         if not TECTONIC.exists():
             pytest.skip("no paper environment here (pixi install -e paper)")
         out = Path(tempfile.mkdtemp())
-        subprocess.run([str(TECTONIC), "--keep-logs", "--outdir", str(out), str(ROOT / config.paper_dir(paper, _CFG) / doc)],
+        keep = ["--keep-logs", "--keep-intermediates"]
+        subprocess.run([str(TECTONIC), *keep, "--outdir", str(out), str(ROOT / config.paper_dir(paper, _CFG) / doc)],
                        check=True, capture_output=True)
         _logs[paper, doc] = (out / (Path(doc).stem + ".log")).read_text(errors="replace")
+        _auxes[paper, doc] = "\n".join(a.read_text(errors="replace") for a in sorted(out.rglob("*.aux")))
     return _logs[paper, doc]
 
 
@@ -583,6 +586,18 @@ def test_cited_works_are_the_stores():
         pytest.skip(f"cited keys not checked against the paper store: none at {storerefs.S.STORE} (set PAPERSTORE)")
     bad = storerefs.key_problems()
     assert not bad, "\n".join(bad)
+
+
+@pytest.mark.skipif(not R.STORE_KEYS, reason='kit.toml has no [references] source = "keys" or "store"')
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_the_build_cites_only_keys_the_scanner_read(paper):
+    """The build is the witness: every key its .aux cites was found in the source, so none is cited
+    through a command or file the kit does not read."""
+    bad = []
+    for doc in config.documents(paper, _CFG):
+        built(paper, doc)
+        bad += storerefs.build_problems(paper, _auxes[paper, doc])
+    assert not bad, "\n".join(dict.fromkeys(bad))
 
 
 @_store

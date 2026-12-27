@@ -266,10 +266,16 @@ def test_without_the_store_the_store_test_skips_with_a_note(repo):
 
 # --- --adopt --------------------------------------------------------------------------
 
+def still_to_do(r: subprocess.CompletedProcess) -> str:
+    """The output of an adopt that wrote its renames and then named what is left."""
+    assert r.returncode == 1 and "the renames were written; still to do" in r.stderr, r.stdout + r.stderr
+    return r.stdout
+
+
 def test_adopt_takes_the_stores_keys_where_the_doi_matches(repo):
     (repo / "kit.toml").write_text("[papers.paper]\n")
     body(repo, r"\citep{quell2001glow, marlo2003other} and \claim*{Quell2001/a1,Marlo2003/a2}; "
-               r"\cite{nemo2010} \textbf{quell2001glow}")
+               r"\cite{nemo2010}")
     listed = ("# the list\nquell2001glow 10.9999/GLOW.1  # kept note\nmarlo2003other 10.9999/unrelated.9\n"
               "nemo2010 10.9999/absent.3\n")
     write(repo, {"report/references.txt": listed,
@@ -277,13 +283,13 @@ def test_adopt_takes_the_stores_keys_where_the_doi_matches(repo):
                  "step3_outputs/tables.py": 'CITE = r"\\cite{quell2001glow}"\n'})
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    out = ok(refs(repo, "--adopt"))
+    out = still_to_do(refs(repo, "--adopt"))
     assert "quell2001glow -> Quell2001" in out
     assert "marlo2003other ->" not in out and "nemo2010 ->" not in out
     assert "step3_outputs/tables.py" in out      # a key left in a file adopt does not rewrite
     assert (repo / "paper/sections/body.tex").read_text() == (
         r"\citep{Quell2001, marlo2003other} and \claim*{Quell2001/a1,Marlo2003/a2}; "
-        r"\cite{nemo2010} \textbf{quell2001glow}" + "\n")
+        r"\cite{nemo2010}" + "\n")
     assert (repo / "report/references.txt").read_text() == listed.replace("quell2001glow", "Quell2001")
     assert (repo / "paper/references.bib").read_text().startswith("@article{Quell2001,")
 
@@ -436,7 +442,7 @@ def test_adopt_rewrites_every_citation_form(repo: Path, text: str, want: str) ->
 
 
 def test_adopt_rewrites_a_shared_input_and_a_crossref(repo: Path) -> None:
-    ok(adopting(repo, r"\input{../shared/x}", {
+    still_to_do(adopting(repo, r"\input{../shared/x}", {
         "shared/x.tex": "\\cite{quell2001glow}\n",
         "paper/references.bib": OLD + "@inproceedings{Zed,\n  crossref = {quell2001glow}\n}\n"}))
     assert (repo / "shared/x.tex").read_text() == "\\cite{Quell2001}\n"
@@ -478,7 +484,7 @@ def test_adopt_matches_a_doi_url_and_a_one_line_entry(repo: Path, entry: str) ->
 
 
 def test_adopt_names_the_cited_keys_with_no_known_doi(repo: Path) -> None:
-    out = ok(adopting(repo, r"\cite{quell2001glow,nodoi99}", {"paper/references.bib": OLD + "@misc{nodoi99,\n  title={t}\n}\n"}))
+    out = still_to_do(adopting(repo, r"\cite{quell2001glow,nodoi99}", {"paper/references.bib": OLD + "@misc{nodoi99,\n  title={t}\n}\n"}))
     assert "no DOI" in out and "nodoi99" in out.split("no DOI")[1]
 
 
@@ -495,3 +501,156 @@ def test_nocite_all_names_the_mode_in_use(repo: Path) -> None:
     write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
     body(repo, r"\nocite{*}")
     keys_fail(repo, 'source = "keys", cite each key')
+
+
+# --- a second review's inputs (28 Dec 2026): the .bib is the gate, the build the witness ------
+
+SHARED = {"second/main.tex": MAIN.replace("{references}", "{../paper/references}"),
+          "second/sections/body.tex": "\\cite{quell2001glow}\n"}
+TWO = "[papers.paper]\n[papers.second]\n"
+
+
+def refused(repo: Path, r: subprocess.CompletedProcess, before: dict[str, bytes], says: str) -> None:
+    """adopt exited 1 with a message, not a traceback, and wrote nothing."""
+    assert r.returncode == 1 and says in r.stderr and "Traceback" not in r.stderr, r.stdout + r.stderr
+    assert contents(repo) == before
+
+
+def prepared(repo: Path, text: str, files: dict[str, str] | None = None, toml: str = "[papers.paper]\n") -> dict[str, bytes]:
+    """The writeup of `adopting`, written and staged but not yet adopted."""
+    write(repo, {"kit.toml": toml, "paper/references.bib": OLD + OTHER, "paper/sections/body.tex": text + "\n",
+                 **(files or {})})
+    subprocess.run("git init -q && git add -A", shell=True, cwd=repo, check=True)
+    return contents(repo)
+
+
+# 1: a file that cannot be written left a half-renamed repository, and the rerun printed success
+def test_adopt_writes_nothing_if_one_file_cannot_be_written(repo: Path) -> None:
+    before = prepared(repo, r"\cite{quell2001glow}", SHARED, TWO)
+    (repo / "second/sections/body.tex").chmod(0o444)
+    refused(repo, refs(repo, "--adopt"), before, "second/sections/body.tex")
+
+
+def test_adopt_restores_the_files_if_a_write_fails_midway(repo: Path) -> None:
+    before = prepared(repo, r"\cite{quell2001glow}", SHARED, TWO)
+    fail = ("import os, sys\nfrom studykit import storerefs\nreal, n = os.replace, []\n"
+            "def replace(a, b):\n    n.append(b)\n    if len(n) == 2:\n        raise OSError(28, 'no space left')\n"
+            "    real(a, b)\nos.replace = replace\nstorerefs.adopt()\n")
+    refused(repo, run(repo, "-c", fail), before, "no space left")
+
+
+def test_adopt_on_a_half_done_repository_does_not_report_success(repo: Path) -> None:
+    prepared(repo, r"\cite{Quell2001}", {**SHARED, "paper/references.bib": HAND}, TWO)
+    r = refs(repo, "--adopt")
+    assert r.returncode == 1 and "quell2001glow" in r.stderr and "still to do" in r.stderr, r.stdout + r.stderr
+
+
+# 2: a .bib outside the repository was read by LaTeX and not by the kit
+def test_a_bib_outside_the_repository_fails(repo: Path) -> None:
+    (repo.parent / "lib.bib").write_text(OLD)
+    before = prepared(repo, r"\cite{quell2001glow}", {"paper/main.tex": MAIN.replace("{references}", "{../../lib}"),
+                                                      "paper/references.bib": ""})
+    refused(repo, refs(repo, "--adopt"), before, "paper/main.tex:6")
+    write(repo, {"kit.toml": KEYS_TOML})
+    keys_fail(repo, "outside the repository")
+
+
+def test_a_named_bib_that_is_not_there_fails(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND,
+                 "paper/main.tex": MAIN.replace("{references}", "{references,gone}")})
+    body(repo, r"\cite{Quell2001}")
+    keys_fail(repo, "paper/main.tex:6")
+
+
+# 3: adopt left an old key under a command the scanner does not read, and exited 0
+@pytest.mark.parametrize("text,files,where", [
+    (r"\textcquote{quell2001glow}{x} \cite{quell2001glow}", {}, "body.tex:1"),
+    (r"\bibentry{quell2001glow}", {}, "body.tex:1"),
+    (r"\blockcquote{quell2001glow}{x}", {}, "body.tex:1"),
+    (r"\nemo", {"paper/mine.sty": "\\newcommand{\\nemo}{\\cite{quell2001glow}}\n"}, "mine.sty:1"),
+    (r"x", {"notes/draft.tex": "\n\\cite{quell2001glow}\n"}, "notes/draft.tex:2"),
+    (r"x", {"paper/references.bib": OLD + "@article{Marlo2003,\n  doi = {10.9999/second.2},\n  related = {quell2001glow}\n}\n"},
+     "references.bib:6"),
+])
+def test_adopt_refuses_an_old_key_anywhere(repo: Path, text: str, files: dict[str, str], where: str) -> None:
+    before = prepared(repo, text, files)
+    refused(repo, refs(repo, "--adopt"), before, where)
+
+
+def test_adopt_takes_no_notice_of_comments_labels_and_longer_keys(repo: Path) -> None:
+    prepared(repo, "% \\bibentry{quell2001glow}\n\\label{quell2001glow}\\ref{quell2001glow} quell2001glow-b "
+                   "xquell2001glow \\cite{quell2001glow}")
+    assert "quell2001glow -> Quell2001" in ok(refs(repo, "--adopt"))
+
+
+# 4: a citation through a command the scanner does not know passed both checks
+def test_keys_holds_every_bib_entry_not_only_the_cited(repo: Path) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND + NEMO})
+    body(repo, r"\cite{Quell2001} \textcquote{Nemo2010}{x}")
+    keys_fail(repo, "Nemo2010")
+
+
+def fake_tex(repo: Path, aux: str) -> None:
+    """A tectonic that "builds" by writing this .aux and an empty log, so no TeX install is needed."""
+    f = repo / ".pixi/envs/paper/bin/tectonic"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"#!{sys.executable}\nimport sys, pathlib\nout = pathlib.Path(sys.argv[sys.argv.index('--outdir') + 1])\n"
+                 f"(out / 'main.log').write_text('')\n"
+                 f"if '--keep-intermediates' in sys.argv:\n    (out / 'main.aux').write_text({aux!r})\n")
+    f.chmod(0o755)
+
+
+@pytest.mark.parametrize("aux", ["\\citation{Quell2001,Marlo2003}\n", "\\abx@aux@cite{0}{Marlo2003}\n",
+                                 "\\abx@aux@cite{Marlo2003}\n"])
+def test_a_key_the_build_cites_and_the_scanner_missed_fails(repo: Path, aux: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, r"\cite{Quell2001}")
+    fake_tex(repo, "\\citation{Quell2001}\n\\citation{REVTEX42Control}\n" + aux)
+    r = run(repo, "-m", "pytest", "--pyargs", "studykit.testing", "-q", "-p", "no:cacheprovider", "-k", "build_cites")
+    assert r.returncode != 0 and "Marlo2003: cited through a command or file the scanner does not read" in r.stdout, r.stdout
+
+
+# 5: a volume number or a \newcites title was reported as a key
+@pytest.mark.parametrize("text", [r"\volcite{2}{Quell2001}", r"\pvolcite[a]{2}[5]{Quell2001}",
+                                  r"\volcites{2}{Quell2001}{3}[4]{Quell2001}", r"\newcites{sup}{Supplementary}\citesup{Quell2001}"])
+def test_the_key_of_a_volcite_is_read_and_no_number_is(repo: Path, text: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND})
+    body(repo, text)
+    assert "1 passed" in ok(keys_test(repo))
+
+
+# 6: a quoted, missing or packaged file hid its citations
+@pytest.mark.parametrize("text,says", [(r'\input{"extra"}', "Nemo2010"), (r'\input "extra"', "Nemo2010"),
+                                       (r'\input{"my file"}', "Nemo2010"), (r"\input{nofile}", "body.tex:1"),
+                                       (r"\include{nofile}", "body.tex:1"), (r"\usepackage{mine}", "Nemo2010")])
+def test_quoted_missing_and_packaged_files(repo: Path, text: str, says: str) -> None:
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": HAND, "paper/extra.tex": "\\cite{Nemo2010}\n",
+                 "paper/my file.tex": "\\cite{Nemo2010}\n",
+                 "paper/mine.sty": "\\newcommand{\\a}[1]{\\cite{#1}}\\newcommand{\\n}{\\cite{Nemo2010}}\n"})
+    body(repo, r"\input{glyphtounicode} " + text)
+    keys_fail(repo, says)
+
+
+# 7: a file that is not UTF-8 gave a traceback
+def test_a_file_that_is_not_utf8_is_named(repo: Path) -> None:
+    before = prepared(repo, "x")
+    (repo / "paper/sections/body.tex").write_bytes("caf\xe9 \\cite{quell2001glow}\n".encode("latin1"))
+    before["paper/sections/body.tex"] = (repo / "paper/sections/body.tex").read_bytes()
+    refused(repo, refs(repo, "--adopt"), before, "body.tex is not UTF-8")
+
+
+# 8: a chain or swap was refused as "still cites", naming no way out
+@pytest.mark.parametrize("first,second", [("10.9999/second.2", "10.9999/glow.1")])
+@pytest.mark.parametrize("keys", [("Quell2001", "marlo03"), ("Quell2001", "Marlo2003")])
+def test_adopt_says_why_a_chain_is_refused(repo: Path, keys: tuple[str, str], first: str, second: str) -> None:
+    hand = "".join(f"@article{{{k},\n  doi = {{{d}}}\n}}\n" for k, d in zip(keys, (first, second)))
+    before = prepared(repo, rf"\cite{{{keys[0]},{keys[1]}}}", {"paper/references.bib": hand})
+    refused(repo, refs(repo, "--adopt"), before, "would exchange names")
+
+
+def test_a_claim_on_the_stores_key_is_not_reported_as_having_no_doi(repo: Path) -> None:
+    """A real paper's claims name the store's keys while its .bib has its own: one line per work, the rename."""
+    write(repo, {"kit.toml": KEYS_TOML, "paper/references.bib": OLD})
+    body(repo, r"\cite{quell2001glow} \claim*{Quell2001/a1}")
+    r = keys_test(repo)
+    assert "as Quell2001" in r.stdout and "gives no DOI" not in r.stdout, r.stdout

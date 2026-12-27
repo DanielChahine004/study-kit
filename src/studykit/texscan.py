@@ -1,10 +1,16 @@
-r"""The one reader of citations in LaTeX source, for the paper store's checks and `references --adopt`.
+r"""A reader of citations in LaTeX source, for the paper store's checks and `references --adopt`.
 
-It reads every command whose name holds "cite" (\citep, \Citep, \textcite, \parencites,
+It reads every command whose name holds "cite" (\citep, \Citep, \textcite, \parencites, \volcite,
 \nocite ...), and \claim and \claim*, with their keys' positions, so the same reading finds a key
-and rewrites it. What it cannot read (a key given by a macro or an argument, a command with no
-braces, \cite given a name without "cite") it reports; it never skips a citation silently.
-Comments, verbatim text and the insides of \url are blanked first, so a % there is no comment.
+and rewrites it. What it cannot read in such a command (a key given by a macro or an argument, a
+command with no braces) it reports. Comments, verbatim text and the insides of \url are blanked
+first, so a % there is no comment.
+
+It does not claim to see every citation: LaTeX can cite through commands it does not know
+(\textcquote, \bibentry, a class's own macro). The guarantee rests elsewhere (studykit.storerefs):
+every entry of a writeup's .bib is held to the store, so whatever cites a key gets a store key or
+an undefined citation, which the build test fails on; and the build's .aux names every key it
+cited, each of which this reader must have found.
 """
 from __future__ import annotations
 
@@ -13,7 +19,7 @@ from dataclasses import dataclass, field
 
 # commands whose name holds "cite" and that take no citation key
 NOT_CITES = {"citestyle", "setcitestyle", "citetext", "citeindex", "citeindextrue", "citeindexfalse", "citereset",
-             "citesetup", "citeform", "citeleft", "citeright", "citepunct", "citedash", "citeorder", "citesort",
+             "citesetup", "newcites", "citeform", "citeleft", "citeright", "citepunct", "citedash", "citeorder", "citesort",
              "declarecitecommand", "declareautocitecommand", "executecitestyle", "ateverycite", "ateverycitekey"}
 INPUTS = {"input", "include", "subfile", "subfileinclude", "InputIfFileExists"}
 IMPORTS = {"import", "subimport", "inputfrom", "subinputfrom", "includefrom", "subincludefrom"}
@@ -42,8 +48,9 @@ class Use:
 class Scan:
     uses: list[Use] = field(default_factory=list)
     unread: list[tuple[int, str]] = field(default_factory=list)   # (offset, why)
-    inputs: list[str] = field(default_factory=list)               # files the source reads
-    bibs: list[str] = field(default_factory=list)                 # bibliography files it names
+    inputs: list[tuple[int, str, bool]] = field(default_factory=list)  # (offset, file it reads, must exist)
+    bibs: list[tuple[int, str]] = field(default_factory=list)     # (offset, bibliography file it names)
+    packages: list[str] = field(default_factory=list)             # .sty and .cls files it loads
 
 
 def _closing(text: str, i: int) -> int | None:
@@ -79,6 +86,19 @@ def mask(text: str) -> str:
         else:
             blank(*m.span())
             pos = m.end()
+    return "".join(out)
+
+
+def uncomment(text: str) -> str:
+    """The source with only its comments blanked (% to the line's end, comment environments), offsets unchanged."""
+    out, pos = list(text), 0
+    while (m := HIDDEN.search(text, pos)):
+        if m.group("url"):
+            pos = _closing(text, m.end() - 1) or m.end()
+            continue
+        if m.group("comment") or m.group("env") and m.group(2) == "comment":
+            out[m.start():m.end()] = [c if c == "\n" else " " for c in m.group()]
+        pos = m.end()
     return "".join(out)
 
 
@@ -133,6 +153,34 @@ def _cite(text: str, i: int, name: str, at: int, scan: Scan) -> None:
         scan.unread.append((at, f"cannot read the keys of \\{name}"))
 
 
+def _volcite(text: str, i: int, name: str, at: int, scan: Scan) -> None:
+    """\\volcite[pre]{volume}[pages]{key}: the key is the last brace group; \\volcites repeats the four."""
+    i += text[i:i + 1] == "*"
+    found = False
+    while True:
+        groups = 0
+        while groups < 2:
+            i = _space(text, i)
+            if text[i:i + 1] in ("[", "("):
+                end = _closing(text, i)
+                if not end:
+                    break
+                i = end
+                continue
+            group = _group(text, i)
+            if not group:
+                break
+            groups, i = groups + 1, group[1] + 1
+        if groups < 2:
+            break
+        _keys(text, *group, scan, False)
+        found = True
+        if not name.lower().endswith("s"):
+            return
+    if not found:
+        scan.unread.append((at, f"cannot read the key of \\{name}"))
+
+
 def _input(text: str, i: int, name: str, at: int, scan: Scan) -> None:
     """The file a command reads."""
     if name in IMPORTS:
@@ -142,22 +190,27 @@ def _input(text: str, i: int, name: str, at: int, scan: Scan) -> None:
         target = text[slice(*folder)].strip().rstrip("/") + "/" + text[slice(*file)].strip() if file else None
     else:
         group = _group(text, i)
-        bare = None if group else re.compile(r"[^\s{}\\]+").match(text, _space(text, i))
+        bare = None if group else re.compile(r'"[^"\n]*"|[^\s{}\\]+').match(text, _space(text, i))
         target = text[slice(*group)].strip() if group else bare.group() if bare else None
+    target = target.replace('"', "") if target else target
     if target is None or "#" in target or "\\" in target:
         scan.unread.append((at, f"cannot read which file \\{name} reads"))
     else:
-        scan.inputs.append(target)
+        scan.inputs.append((at, target, name != "InputIfFileExists"))
 
 
 def scan(source: str) -> Scan:
     """Every key the source cites or claims, the files and bibliographies it names, and what could not be read."""
     text, out = mask(source), Scan()
+    named = {"bibliography", "addbibresource", "nobibliography"}
+    for m in re.finditer(r"\\newcites\s*\{([^{}]*)\}", text):          # multibib: \bibliography<suffix>
+        named |= {"bibliography" + s.strip() for s in m.group(1).split(",")}
     for m in COMMAND.finditer(text):
         name, at, low = m.group(1), m.start(), m.group(1).lower()
         cite = name == "claim" or "cite" in low.replace("excit", "") and low not in NOT_CITES
         reads = name in INPUTS or name in IMPORTS
-        if not (cite or reads or name in ("bibliography", "addbibresource")):
+        loads = name in ("usepackage", "RequirePackage", "documentclass", "LoadClass")
+        if not (cite or reads or loads or name in named):
             continue
         before = text[max(0, at - 80):at]
         alias = ALIASED.search(before)
@@ -167,7 +220,9 @@ def scan(source: str) -> Scan:
             continue
         if DEFINING.search(before):
             continue
-        if cite:
+        if cite and low.rstrip("s").endswith("volcite"):
+            _volcite(text, m.end(), name, at, out)
+        elif cite:
             _cite(text, m.end(), name, at, out)
         elif reads:
             _input(text, m.end(), name, at, out)
@@ -177,5 +232,10 @@ def scan(source: str) -> Scan:
                 i = _closing(text, _space(text, i)) or i
             group = _group(text, i)
             if group:
-                out.bibs += [b.strip() for b in text[slice(*group)].split(",") if b.strip()]
+                words = [w.strip() for w in text[slice(*group)].split(",") if w.strip()]
+                if loads:
+                    ext = ".cls" if name in ("documentclass", "LoadClass") else ".sty"
+                    out.packages += [w + ext for w in words]
+                else:
+                    out.bibs += [(at, w) for w in words]
     return out

@@ -14,10 +14,12 @@ studykit.references, so a clone without the store renders the same bibliography 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NewType
@@ -158,8 +160,21 @@ def load() -> Store:
 
 def _read(f: Path) -> str:
     """A file's text with its line endings as they are."""
-    with open(f, encoding="utf-8", newline="") as h:
-        return h.read()
+    try:
+        with open(f, encoding="utf-8", newline="") as h:
+            return h.read()
+    except UnicodeDecodeError as e:
+        raise SystemExit(f"{_rel(f)} is not UTF-8 (byte {e.start}): save it as UTF-8") from None
+
+
+# inputs LaTeX finds in its own installation, or writes itself
+DISTRIBUTION = {"glyphtounicode", "pdfescape", "miniltx", "ltxtable", "binhex", "epsf"}
+GENERATED = (".aux", ".bbl", ".toc", ".lof", ".lot", ".out")
+
+
+def _at(f: Path, text: str, offset: int) -> str:
+    """file:line of an offset."""
+    return f"{_rel(f)}:{text.count(chr(10), 0, offset) + 1}"
 
 
 def _rel(f: Path) -> str:
@@ -168,9 +183,11 @@ def _rel(f: Path) -> str:
 
 
 def sources_of(paper: str, changed: dict[Path, str] | None = None, every: bool = False) -> dict[Path, tuple[str, texscan.Scan]]:
-    """{file: (text, scan)} of the writeup's documents, sections, chapters and every file they read, but
-    not the generated sources.tex; `every` adds the other .tex files of its folder; `changed` stands in
-    for files on disk."""
+    """{file: (text, scan)} of the writeup's documents, sections, chapters, every file they read and
+    the .sty and .cls files of the repository they load, but not the generated sources.tex; `every` adds
+    the other .tex files of its folder; `changed` stands in for files on disk. A missing \\input is
+    among the scan's unread. A .sty or .cls gives the keys written in it, and nothing unread: a class's
+    own macros cite through arguments, which the build's .aux covers."""
     d, out = S.pdir(paper), {}
     todo = [f.resolve() for f in S.files(paper) + (sorted(d.rglob("*.tex")) if every else [])]
     while todo:
@@ -179,28 +196,39 @@ def sources_of(paper: str, changed: dict[Path, str] | None = None, every: bool =
             continue
         text = (changed or {}).get(f)
         text = _read(f) if text is None else text
-        out[f] = text, texscan.scan(text)
-        for name in out[f][1].inputs:
+        scan = texscan.scan(text)
+        out[f] = text, scan
+        package = f.suffix in (".sty", ".cls")
+        for name in scan.packages:
+            found = next((g for base in (d, f.parent) if (g := base / name).is_file()), None)
+            if found:            # else a package of the TeX distribution
+                todo.append(found.resolve())
+        for at, name, needed in scan.inputs:
             names = [name] if name.endswith(".tex") else [name + ".tex", name]
             found = next((g for base in (d, f.parent) for n in names if (g := base / n).is_file()), None)
-            if found:            # else a file of the TeX distribution, which cites nothing of the paper's
+            stem = Path(name).name.removesuffix(".tex")
+            if found:
                 todo.append(found.resolve())
+            elif needed and stem != "sources" and stem not in DISTRIBUTION and not name.endswith(GENERATED):
+                scan.unread.append((at, f"reads {name}, which is not there"))
+        if package:
+            scan.unread.clear()
     return out
 
 
 def _unread(files: dict[Path, tuple[str, texscan.Scan]]) -> list[str]:
     """file:line and why, for each citation the scanner could not read."""
-    return [f"{_rel(f)}:{text.count(chr(10), 0, at) + 1}: {why}" for f, (text, s) in files.items() for at, why in s.unread]
+    return [f"{_at(f, text, at)}: {why}" for f, (text, s) in files.items() for at, why in s.unread]
 
 
-def cited_keys(paper: str) -> set[Key]:
+def cited_keys(paper: str, star: bool = False) -> set[Key]:
     """The keys a writeup's source cites or claims; exits where a citation cannot be read."""
     files = sources_of(paper)
     bad = _unread(files)
     if bad:
         sys.exit("citations that cannot be read, so cannot be checked; write the key itself:\n  " + "\n  ".join(bad))
     keys = {Key(u.key) for _, s in files.values() for u in s.uses}
-    if "*" in keys:
+    if "*" in keys and not star:
         mode = R._REF.get("source", "list")
         sys.exit(f"{paper}: \\nocite{{*}} cites no key; with [references] source = \"{mode}\", cite each key")
     return keys
@@ -212,11 +240,23 @@ def writeups() -> dict[str, Path]:
 
 
 def bib_files(paper: str, files: dict[Path, tuple[str, texscan.Scan]]) -> list[Path]:
-    """The writeup's .bib files that exist: references.bib and any its source names."""
-    d = S.pdir(paper)
-    named = [d / (n if n.endswith(".bib") else n + ".bib") for _, s in files.values() for n in s.bibs]
-    named += [R.OUT] if paper == R.PAPER and R.OUT else []
-    return list(dict.fromkeys(f.resolve() for f in [d / "references.bib", *named] if f.is_file()))
+    """The writeup's .bib files: references.bib and any its source names. A named one that lies outside
+    the repository or is not there exits: LaTeX would read entries the kit does not see."""
+    d, root = S.pdir(paper), R.ROOT.resolve()
+    generated = {o.resolve() for o in R.outputs().values()} if R.SOURCE == "store" else set()
+    out = [f.resolve() for f in [d / "references.bib", *([R.OUT] if paper == R.PAPER and R.OUT else [])] if f.is_file()]
+    for f, (text, s) in files.items():
+        for at, name in s.bibs:
+            name = name if name.endswith(".bib") else name + ".bib"
+            found = next((g.resolve() for base in (d, f.parent) if (g := base / name).is_file()), None)
+            if found is None and (d / name).resolve() in generated:
+                continue
+            if found is None:
+                sys.exit(f"{_at(f, text, at)}: the bibliography {name} is not there")
+            if not found.is_relative_to(root):
+                sys.exit(f"{_at(f, text, at)}: the bibliography {name} is outside the repository; keep it inside")
+            out.append(found)
+    return list(dict.fromkeys(out))
 
 
 def _listed_here(paper: str) -> bool:
@@ -240,7 +280,7 @@ def entries_of(paper: str) -> dict[Key, Doi | None]:
             found.setdefault(e.key, {})[_rel(f)] = e.doi
     if _listed_here(paper):
         for key, doi, _ in R.entries():
-            found.setdefault(Key(key), {})[R.LIST.name] = norm_doi(doi or "")
+            found.setdefault(Key(key.lstrip("\ufeff")), {})[R.LIST.name] = norm_doi(doi or "")
     out = {}
     for key, where in found.items():
         dois = {d for d in where.values() if d}
@@ -426,18 +466,20 @@ def problems() -> list[str]:
     return out
 
 
-def key_problems() -> list[str]:
-    """Cited keys that are not the store's: missing there, held under another key, or with another DOI
-    here (or a DOI on one side only). The check of [references] source = "keys", which leaves the
-    bibliography as it is written."""
+def key_problems(star: bool = False) -> list[str]:
+    """Keys that are not the store's: missing there, held under another key, or with another DOI here (or
+    a DOI on one side only). The check of [references] source = "keys", which leaves the bibliography as
+    it is written. Every entry of a writeup's .bib counts, cited or not: LaTeX resolves no other key, so
+    a citation through a command the kit cannot read is a store key or undefined."""
     store, out = load(), []
     for paper in writeups():
-        cited, dois = cited_keys(paper), entries_of(paper)
-        out += not_in_store(sorted(cited - set(store.entries)), store, {k: d for k, d in dois.items() if d})
-        for key in sorted(cited & set(store.entries)):
+        cited, dois = cited_keys(paper, star) - {"*"}, entries_of(paper)
+        keys = cited | set(dois)
+        out += not_in_store(sorted(keys - set(store.entries)), store, {k: d for k, d in dois.items() if d})
+        for key in sorted(keys & set(store.entries)):
             want, mine = store.entries[key].doi, dois.get(key)
-            if want == mine:
-                continue
+            if want == mine or key not in dois and want in dois.values():
+                continue        # the entry is there under the paper's own key, which its own line reports
             if not mine:
                 out.append(f"{key}: this repository gives no DOI, the store {want}")
             elif not want:
@@ -445,6 +487,18 @@ def key_problems() -> list[str]:
             else:
                 out.append(f"{key}: this repository gives DOI {mine}, the store {want}")
     return list(dict.fromkeys(out))
+
+
+AUX_CITE = re.compile(r"\\(?:citation|abx@aux@cite(?:\{\d+\})?)\{([^{}]*)\}")
+AUX_CONTROL = re.compile(r"(?i)\*|(?:revtex|apsrev|aip)\w*control|achemso-control")   # entries a class cites itself
+
+
+def build_problems(paper: str, aux: str) -> list[str]:
+    """Keys the build cited (its .aux text) that the scanner did not find in the writeup's source."""
+    seen = {u.key for _, s in sources_of(paper).values() for u in s.uses}
+    cited = {k.strip() for group in AUX_CITE.findall(aux) for k in group.split(",")}
+    return [f"{k}: cited through a command or file the scanner does not read" for k in sorted(cited - seen)
+            if k and not AUX_CONTROL.fullmatch(k)]
 
 
 # --- --adopt --------------------------------------------------------------------------
@@ -461,6 +515,11 @@ def renames(store: Store, entries: dict[Key, Doi | None]) -> dict[Key, Key]:
     # a cited key with no entry is no other work: a \claim names the store's key before the .bib does
     taken = {k.lower() for k in set(entries) - set(out)}
     new = [n.lower() for n in out.values()]
+    chain = sorted(f"{a} -> {b}, {b} -> {out[b]}" for a, b in out.items() if b in out)
+    if chain:
+        sys.exit("nothing renamed: two keys would exchange names or pass one on, so no key can be read as old or "
+                 f"new afterwards: {chain}. By hand: give one of them a temporary key in its .bib entry and "
+                 "every citation, run --adopt, then rename the temporary key to the store's.")
     clash = sorted(f"{a} -> {b}" for a, b in out.items() if b.lower() in taken or new.count(b.lower()) > 1)
     if clash:
         sys.exit(f"nothing renamed: the paper already uses the new key, or two keys would become one: {clash}")
@@ -469,7 +528,67 @@ def renames(store: Store, entries: dict[Key, Doi | None]) -> dict[Key, Key]:
 
 BIB_KEY = re.compile(r"(@\w+\s*\{\s*)([^,\s{}]+)(?=\s*,)")
 BIB_REF = re.compile(r"(\b(?:crossref|xref)\s*=\s*[{\"]\s*)([^}\",\s]+)", re.I)
-LIST_KEY = re.compile(r"^([ \t]*)([^#\s]\S*)", re.M)
+LIST_KEY = re.compile(r"^([ \t\ufeff]*)([^#\s\ufeff]\S*)", re.M)
+# arguments that name a label, not a work
+LABELS = re.compile(r"\\(?:label|ref|eqref|autoref|cref|Cref|pageref|nameref|vref|suppref|extref)\*?\s*\{[^{}]*\}|\\hyperref\s*\[[^]]*\]")
+SEARCHED = (".tex", ".sty", ".cls", ".bib")
+
+
+def _repository_files() -> list[Path]:
+    """Every .tex, .sty, .cls and .bib of the repository: git's tracked and untracked files (ignored ones
+    aside), or without git every file outside hidden folders; the writeups' folders whole."""
+    r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                       cwd=R.ROOT, capture_output=True, text=True)
+    if r.returncode == 0:
+        found = [R.ROOT / n for n in r.stdout.split("\0") if n]
+    else:
+        found = [f for f in R.ROOT.rglob("*") if not any(p.startswith(".") for p in f.relative_to(R.ROOT).parts)]
+    found += [f for p in writeups() for f in S.pdir(p).rglob("*")]
+    return sorted({f.resolve() for f in found if f.suffix in SEARCHED and f.is_file()})
+
+
+def _old_keys_in(f: Path, text: str, olds: set[Key]) -> list[str]:
+    """file:line for each old key still written as a whole word outside comments and labels."""
+    if not olds:
+        return []
+    if f.suffix != ".bib":
+        text = LABELS.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), texscan.uncomment(text))
+    words = "|".join(sorted(map(re.escape, olds), key=len, reverse=True))
+    return [f"{_at(f, text, m.start())}: still names {m.group()}"
+            for m in re.finditer(rf"(?<![\w\-:.+/])(?:{words})(?![\w\-+]|[:.]\w)", text)]
+
+
+def _write_all(changed: dict[Path, str]) -> None:
+    """Write every file or none: each through a temporary file beside it, the originals put back on any error."""
+    def swap(f: Path, data: bytes, mode: int) -> None:
+        """f replaced by data in one step."""
+        fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".adopt-")
+        try:
+            with os.fdopen(fd, "wb") as h:
+                h.write(data)
+            os.chmod(tmp, mode)
+            os.replace(tmp, f)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    locked = [_rel(f) for f in changed if not (os.access(f, os.W_OK) and os.access(f.parent, os.W_OK))]
+    if locked:
+        sys.exit(f"nothing written: not writable: {', '.join(locked)}")
+    before = {f: (f.read_bytes(), f.stat().st_mode & 0o7777) for f in changed}
+    done: list[Path] = []
+    try:
+        for f, text in changed.items():
+            swap(f, text.encode("utf-8"), before[f][1])
+            done.append(f)
+    except OSError as e:
+        failed = []
+        for g in done:
+            try:
+                swap(g, *before[g])
+            except OSError as again:
+                failed.append(f"{_rel(g)} ({again})")
+        sys.exit(f"writing {_rel(f)} failed: {e}; " + (f"these could not be put back, restore them by hand: {failed}"
+                                                     if failed else "nothing written"))
 
 
 def _rename(text: str, names: dict[Key, Key], patterns: tuple[re.Pattern, ...]) -> str:
@@ -488,8 +607,9 @@ def _rename_cites(text: str, names: dict[Key, Key]) -> str:
 
 
 def adopt() -> None:
-    """Rewrite the paper's keys to the store's wherever the DOI is the same, and print each rename.
-    Nothing is written unless every citation can be read and none would be left on an old key."""
+    """Rewrite the paper's keys to the store's wherever the DOI is the same, and print each rename. All
+    or nothing: nothing is written unless every citation can be read, no old key would be left anywhere
+    and every file can be written. Then the "keys" check is run, and what remains exits non-zero."""
     store, root = load(), R.ROOT.resolve()
     entries = {p: entries_of(p) for p in writeups()}
     files = {p: sources_of(p, every=True) for p in writeups()}
@@ -502,7 +622,7 @@ def adopt() -> None:
         for kind, found in (("tex", files[p]), ("bib", bib_files(p, files[p])),
                             ("list", [R.LIST.resolve()] if _listed_here(p) else [])):
             for f in found:
-                if f.is_relative_to(root):
+                if f.is_relative_to(root) and f.suffix not in (".sty", ".cls"):
                     kinds.setdefault(f, (kind, set()))[1].add(p)
     changed: dict[Path, str] = {}
     for f, (kind, users) in kinds.items():
@@ -519,22 +639,18 @@ def adopt() -> None:
         if after != text:
             changed[f] = after
 
-    bad = []
+    bad, read = [], {f for p in writeups() for f in files[p]}
     for p in writeups():
-        after = sources_of(p, changed, every=True)
-        left = olds - (set(entries[p]) - set(names[p]))        # a key this writeup keeps for its own work
-        bad += _unread(after)
-        bad += [f"{_rel(f)}:{text.count(chr(10), 0, u.start) + 1}: still cites {u.key}"
-                for f, (text, s) in after.items() for u in s.uses if u.key in left]
-        for f in bib_files(p, after):
-            text = changed.get(f) or _read(f)
-            bad += [f"{_rel(f)}: still refers to {m.group(2)}" for m in BIB_REF.finditer(text) if m.group(2) in left]
+        bad += _unread(sources_of(p, changed, every=True))
+    for f in sorted(set(_repository_files()) | read):
+        # a key a writeup keeps for its own work is no old key in the files only it uses
+        users = kinds.get(f, ("", {p for p in writeups() if f in files[p]}))[1]
+        keeps = {k for p in users for k in set(entries[p]) - set(names[p])}
+        bad += _old_keys_in(f, changed[f] if f in changed else _read(f), olds - keeps)
     if bad:
         sys.exit("nothing written; these would be left wrong or cannot be read:\n  " + "\n  ".join(dict.fromkeys(bad)))
 
-    for f, text in changed.items():
-        with open(f, "w", encoding="utf-8", newline="") as h:
-            h.write(text)
+    _write_all(changed)
     done = {old: new for n in names.values() for old, new in n.items()}
     for old, new in sorted(done.items()):
         print(f"{old} -> {new}")
@@ -544,6 +660,11 @@ def adopt() -> None:
         print(f"no DOI is known here for these cited keys, so they could not be matched: {', '.join(unknown)}")
     if done:
         _report_left(done)
+    sys.stdout.flush()
+    left = key_problems(star=True)
+    if left:
+        sys.exit(("the renames were written; still to do:\n  " if done else "nothing to rename; still to do:\n  ")
+                 + "\n  ".join(left))
 
 
 def _report_left(names: dict[Key, Key]) -> None:
