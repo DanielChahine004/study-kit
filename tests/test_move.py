@@ -262,3 +262,46 @@ def test_a_move_to_a_tag_records_its_commit_and_another_commit_refuses(study):
     assert (kit["version"], kit["commit"]) == ("v9.0.0", first)
     assert move.move(second, r) == 0        # a commit ref needs no second line
     assert "commit" not in tomllib.loads((r / "kit.toml").read_text())["kit"]
+
+
+FEATURED = """[workspace]
+name = "f"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[feature.base.dependencies]
+python = "3.12.*"
+numpy = ">=1.26"
+
+[feature.g4.pypi-dependencies]
+study-kit = { git = "https://example.org/study-kit.git", tag = "v1.27.1" }
+
+[feature.g4.tasks]
+test = "pytest -q"
+
+[environments]
+default = { features = ["base", "g4"], no-default-feature = true }
+"""
+PYPROJECT = '[project]\nname = "study-kit"\ndependencies = ["numpy>=1.26", "pypdf>=4"]\n'
+
+
+def test_a_pin_in_a_feature_migrates_inside_that_feature():
+    # fast_qmd, 27 Dec 2026: its environments leave the default feature out, so the pin sits in a feature and
+    # 1.28.0's move refused it; top-level tables would reach none of its environments
+    import tomllib
+    text, notes = move.updated_pixi(move.migrated_pixi(FEATURED), PYPROJECT)
+    m = tomllib.loads(text)
+    g4 = m["feature"]["g4"]
+    assert "study-kit" not in g4["pypi-dependencies"] and g4["pypi-dependencies"]["pypdf"] == ">=4"
+    assert g4["activation"]["scripts"] == [move.ACTIVATE]
+    assert "activation" not in m and "pypi-dependencies" not in m and "numpy" not in g4["pypi-dependencies"], text
+    assert not move.pinned_in_pixi(text) and notes == ["added pypdf>=4"]
+    # a later move finds the kit's part by its activation script
+    later, notes = move.updated_pixi(text, PYPROJECT.replace('"pypdf>=4"', '"pypdf>=4", "tomli-w"'))
+    assert tomllib.loads(later)["feature"]["g4"]["pypi-dependencies"]["tomli-w"] == "*" and notes == ["added tomli-w"]
+
+
+def test_a_pin_in_two_places_is_refused():
+    two = FEATURED + '\n[feature.cuda.pypi-dependencies]\nstudy-kit = { git = "https://example.org/study-kit.git", tag = "v1.27.1" }\n'
+    with pytest.raises(SystemExit, match="2 places"):
+        move.migrated_pixi(two)

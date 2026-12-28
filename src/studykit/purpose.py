@@ -214,6 +214,26 @@ def problems(plan_text, secs):
     return bad
 
 
+JUSTIFIES = re.compile(r"\b(?:reasons?|why|justif\w*|understood)\b", re.I)
+METHOD_NOTE = "a justification belongs in the Discussion unless the reader needs it to follow the method"
+
+
+def method_justifications(plan_text):
+    """[(line, text)] for each line of a point (numbered entry, its continuation or bullet) under a plan heading
+    holding "method" that speaks of a reason, why, justification or being understood."""
+    out, inside, point = [], False, False
+    for i, line in enumerate(plan_text.splitlines(), 1):
+        if m := re.match(r"##\s+(.*)", line):
+            inside, point = "method" in norm(m.group(1)), False
+        elif re.match(r"\d+\.", line):
+            point = True
+        elif not line.startswith((" ", "\t")) and line.strip():
+            point = False
+        if inside and point and JUSTIFIES.search(_text(line)):
+            out.append((i, " ".join(line.split())))
+    return out
+
+
 def _hint(text, n=7):
     words = text.split()
     return " ".join(words[:n]).replace("--", "- -") + (" ..." if len(words) > n else "")

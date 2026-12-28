@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from studykit import config, reflow
+from studykit import config, purpose, reflow
 
 # --- reading a paper -----------------------------------------------------------------------------
 
@@ -177,7 +177,8 @@ def em_dashes(files):
 
 R6_WORDS = ["in hand", "payoff", "builder", "fragile", "destroys", "go dark", "buys", "handful", "audited", "verdict",
             "wins", "loses", "beats", "gains nothing", "gains most", "pays off", "kills", "blows up", "cheap",
-            "expensive", "the clearest case", "the obvious example"]
+            "expensive", "the clearest case", "the obvious example", "sit in", "sits in", "carries", "swept", "for good",
+            "run across", "runs across", "runs through"]
 
 
 def _words(ws):
@@ -272,6 +273,131 @@ def headings(files):
         for m in re.finditer(r"\\(?:sub)*section\*?\{|\\paragraph\*?\{", text):
             end = _group_end(text, m.end() - 1)
             out.append((f, text.count("\n", 0, m.start()) + 1, " ".join(text[m.end():end - 1].split())))
+    return out
+
+
+# --- a divided section without an opening ------------------------------------------------------------
+
+def _in_order(paper, cfg):
+    """(file, line, text) for each body line of the paper's documents in reading order, \\input and \\include
+    followed (tables/ files only fill floats and are left out)."""
+    files = paper_files(paper, cfg)
+    d = config.paper_dir(paper, cfg)
+
+    def walk(key, text):
+        for i, line in enumerate(text.split("\n"), 1):
+            pos = 0
+            for m in re.finditer(r"\\(?:input|include)\{([^}#]+)\}", line):
+                yield key, i, line[pos:m.start()]
+                pos, name = m.end(), m.group(1)
+                if not name.startswith("tables/"):
+                    sub = next((k for k in (f"{d}/{name}", f"{d}/{name}.tex") if k in files), None)
+                    if sub:                       # a missing file fails the build, not this check
+                        yield from walk(sub, _body(files[sub]))
+            yield key, i, line[pos:]
+
+    for name in config.documents(paper, cfg):
+        text = _body(files[f"{d}/{name}"]).split("\\end{document}")[0]
+        yield from walk(f"{d}/{name}", text)
+        yield name, 0, "\\end{document}"
+
+
+def sections_without_opening(paper, cfg):
+    """(file, line, heading line) for each \\section with three or more \\subsections and no prose paragraph
+    before the first (rule R2). A paragraph is what studykit.purpose counts as one."""
+    out, head, opening, subs = [], None, [], 0
+
+    def close():
+        if head and subs >= 3 and not purpose._blocks("\n".join(opening)):
+            out.append(head)
+
+    for f, i, text in _in_order(paper, cfg):
+        for part in re.split(r"(?=\\(?:sub)?section\*?\s*[\[{]|\\bibliography\{|\\end\{document\})", text):
+            if re.match(r"\\section\*?\s*[\[{]", part):
+                close()
+                k = part.index("{")
+                end = _group_end(part, k)
+                head, opening, subs = (f, i, " ".join(part[:end].split())), [], 0
+                part = part[end:]
+            elif re.match(r"\\(?:bibliography\{|end\{document\})", part):
+                close()
+                head = None
+            elif re.match(r"\\subsection\*?\s*[\[{]", part):
+                subs += 1
+            if not subs:
+                opening.append(part)
+    close()
+    return out
+
+
+# --- sentence length ---------------------------------------------------------------------------------
+
+LONG_SENTENCE = 60
+
+
+def long_sentences(files, limit=LONG_SENTENCE):
+    """(file, line, words, start of the sentence) for each sentence of prose over `limit` words; a formula or
+    a printed value counts as one word, a command or citation as none."""
+    out = []
+    for f, i, s, _ in _sentences(files):
+        n = sum(1 for w in re.sub(r"\\[A-Za-z]+\*?(?:\{[^{}]*\})?", " ", s).split() if re.search(r"[A-Za-z0-9]", w))
+        if n > limit:
+            out.append((f, i, n, s[:160]))
+    return out
+
+
+# --- self-citation -----------------------------------------------------------------------------------
+
+def _surname(name):
+    """The surname of one BibTeX name: "Last, First" or "First von Last"; a braced group is one word."""
+    name = name.strip()
+    if "," in name:
+        return name.split(",")[0]
+    words = re.findall(r"(?:\{[^{}]*\}|[^\s{}])+", name)
+    return words[-1] if words else ""
+
+
+def _bib_surnames(bib):
+    """{key: {surnames as studykit.references.plain writes them}} of a .bib text."""
+    from studykit.references import plain
+    out = {}
+    for m in re.finditer(r"@\w+\s*\{\s*([^,\s]+)\s*,", bib):
+        body = bib[m.start():_group_end(bib, bib.index("{", m.start()))]
+        a = re.search(r"\bauthor\s*=\s*([{\"])", body)
+        names = ""
+        if a:
+            k = a.start(1)
+            names = body[k + 1:_group_end(body, k) - 1] if a.group(1) == "{" else body[k + 1:body.index('"', k + 1)]
+        out[m.group(1)] = {plain(_surname(n)) for n in re.split(r"\s+and\s+", " ".join(names.split())) if n}
+    return out
+
+
+CITE_OR_CLAIM = re.compile(r"\\(?:(cite(?!style)[a-zA-Z]*)\*?|(claim))(?:\[[^\]]*\])*\{([^}]*)\}")
+
+
+def self_citations(paper, cfg):
+    """(file, line, command) for each citation command (a \\claim prints one) whose keys all have an author
+    in kit.toml [checks] own_authors; None when that list is not set."""
+    own = cfg["checks"]["own_authors"]
+    if not own:
+        return None
+    from studykit.references import plain
+    own = {plain(n) for n in own}
+    bibfile = cfg["root"] / config.paper_dir(paper, cfg) / "references.bib"
+    bib, out = None, []
+    for f, raw in body_files(paper, cfg).items():
+        for i, line in enumerate(_body(raw).split("\n"), 1):
+            for m in CITE_OR_CLAIM.finditer(line):
+                keys = [k.strip().split("/")[0] if m.group(2) else k.strip() for k in m.group(3).split(",") if k.strip()]
+                if not keys or m.group(1) == "citeauthor" or "#" in m.group(3):
+                    continue
+                if bib is None:
+                    bib = _bib_surnames(bibfile.read_text(encoding="utf-8"))
+                missing = [k for k in keys if k not in bib]
+                if missing:
+                    raise ValueError(f"{f}:{i}: {', '.join(missing)} cited but not in {bibfile}")
+                if all(bib[k] & own for k in keys):
+                    out.append((f, i, m.group(0)))
     return out
 
 
@@ -382,7 +508,6 @@ def overrides(root):
 # Detectors with true hits on the papers that use the kit when they were written (1.13.0): reported, not tested,
 # so no paper's suite breaks at its next kit sync. Each takes (paper, cfg).
 REPORT_ONLY = {
-    "Float placed with h (house style: [tbp], [p] for a full page)": lambda p, cfg: float_here(paper_files(p, cfg)),
     "Input file without a `% !TeX root` first line": lambda p, cfg: missing_root_line(paper_files(p, cfg)),
     "The brief is unwritten though results/ holds results": lambda p, cfg: brief_unwritten(cfg["root"]),
 }
@@ -407,7 +532,31 @@ def report(paper, cfg=None):
     for title, fn in REPORT_ONLY.items():
         h = fn(paper, cfg)
         lines += ["", f"## {title}", ""] + ([f"    {f}:{i}  {t}" for f, i, t in h] or ["    none"])
+    lines += ["", f"## Sentence over {LONG_SENTENCE} words", ""]
+    h = long_sentences(files)
+    lines += [f"    {f}:{i}  {n} words  {t}" for f, i, n, t in h] or ["    none"]
+    lines += ["", f"Count: {len(h)}", "", "## Citation of own papers only", ""]
+    h = self_citations(paper, cfg)
+    if h is None:
+        lines += ["    not checked: kit.toml [checks] own_authors is not set"]
+    else:
+        lines += [f"    {f}:{i}  {t}" for f, i, t in h] or ["    none"]
+    lines += ["", "## Justification planned in the Method", ""] + _method_lines(paper, cfg)
     return "\n".join(lines) + "\n"
+
+
+def _method_lines(paper, cfg):
+    name = cfg["papers"][paper].get("purpose")
+    if name is False or not cfg["checks"]["purpose_plan"]:
+        return ["    not checked: the paper has no purpose plan (kit.toml)"]
+    name = name or f"report/purpose-{paper}.md"
+    f = cfg["root"] / name
+    if not f.is_file():
+        return [f"    not checked: {name} does not exist"]
+    h = purpose.method_justifications(f.read_text(encoding="utf-8"))
+    if not h:
+        return ["    none"]
+    return [f"    {name}:{i}  {t}" for i, t in h] + ["", f"Note: {purpose.METHOD_NOTE}."]
 
 
 def main(args):

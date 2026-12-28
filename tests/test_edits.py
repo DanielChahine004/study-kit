@@ -6,6 +6,7 @@ import pytest
 
 from studykit import edits as E
 from studykit import overleaf as O
+from studykit import wording
 
 SOURCES = r"""\makeatletter
 \newcommand\factdef[3]{}
@@ -217,3 +218,18 @@ def test_an_own_only_history_pushes_as_before(study, capsys):
     assert O.push("paper", "overleaf", repo) == 0
     assert "overrode" not in capsys.readouterr().out
     assert "clear and heavy" in sh(ol, "show", "main:main.tex")
+
+
+def test_new_words_are_those_the_text_before_the_edit_lacked(study):
+    """A word one edit brought in stays new after a later edit of the same sentence; a pulled copy of it
+    does not make it the paper's own (the joined word is still reported)."""
+    repo, _, _ = study
+    supervisor(study, lambda t: t.replace("clear and thin", "clear andthin"))
+    supervisor(study, lambda t: t.replace("clear andthin", "clear andthin and cold"), name="Pat Reviewer",
+               email="pat@example.org")
+    O.pull("paper", "overleaf", repo)
+    (e,) = json.loads((repo / "report" / "edits-paper.json").read_text())["edits"]
+    assert e["new_words"] == ["and", "andthin", "cold"]    # the first edit removed "and"; "clear" and "crystal" were there before
+    own = (repo / "paper" / "main.tex").read_text()
+    assert "andthin" in own
+    assert [m for *_, m in wording.joined_words([e], own)] == ["'andthin' is not a word; it splits into 'and thin'"]

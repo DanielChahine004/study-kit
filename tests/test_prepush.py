@@ -120,8 +120,11 @@ def test_a_lock_that_differs_from_the_environment_refuses(repo, tmp_path):
 def test_a_missing_environment_fails_loudly(repo, tmp_path):
     sha = commit(repo, "ok.txt", "good\n\n", "x")
     (repo / ".pixi" / "envs" / "paper" / "bin").rmdir()
-    with pytest.raises(SystemExit, match="pixi install -e paper"):
-        prepush.run_checks(str(repo), sha, str(tmp_path / "m.log"))
+    # slab's move to 1.28.0 (27 Dec 2026): the cause went to the runner's output only, after the tests had run,
+    # so the log the refusal points to named no cause
+    assert prepush.run_checks(str(repo), sha, str(tmp_path / "m.log")) == 1
+    log = (tmp_path / "m.log").read_text()
+    assert "pixi install -e paper" in log and "== " not in log, log
 
 
 def test_a_notes_only_push_runs_nothing(repo, tmp_path, capsys):

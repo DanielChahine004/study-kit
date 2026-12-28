@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -846,7 +847,10 @@ def test_the_rules_command_writes_only_the_marked_part(tmp_path, monkeypatch, ca
 
 KIT = Path(rules.__file__).resolve().parents[2]
 # Rules a kit test enforces in full, shortened to their statement and a pointer to the test: id -> test.
-SHORTENED = {"R1": "1.21.0: \"we\" allowed (the user, 17 Dec 2026)"}  # rules whose text changed since v1.10.0
+SHORTENED = {"R1": "1.21.0: \"we\" allowed (the user, 17 Dec 2026)",
+             "R2": "a divided section opens with one paragraph (a supervisor's review, 27 Dec 2026)",
+             "R6": "eight informal words added (the same review)",
+             "E7": "independent panels are saved as separate files (the same review)"}  # rules whose text changed since v1.10.0
 
 
 def rule_blocks(text):
@@ -1031,3 +1035,15 @@ def test_the_register_command_writes_a_report_and_the_annex_turns_a_rule_off(tmp
     G.main(["p"])
     text = (tmp_path / "report/register-p.md").read_text()
     assert "## R4" not in text and "## R5" not in text and "## R1" in text and "takes out (`Register off:` in report/writing-terms.md): R4, R5" in text
+
+
+@pytest.mark.parametrize("arg", ["--help", "-h", "help"])
+def test_the_command_line_prints_its_help(arg):
+    # `python -m studykit --help` raised KeyError '--help' up to 1.28.0
+    r = subprocess.run([sys.executable, "-m", "studykit", arg], capture_output=True, text=True)
+    assert r.returncode == 0 and "python -m studykit move" in r.stdout and not r.stderr, r.stderr
+
+
+def test_an_unknown_command_is_named_with_the_way_to_the_list():
+    r = subprocess.run([sys.executable, "-m", "studykit", "nosuch"], capture_output=True, text=True)
+    assert r.returncode == 1 and "unknown command 'nosuch'" in r.stderr and "--help" in r.stderr and "Traceback" not in r.stderr

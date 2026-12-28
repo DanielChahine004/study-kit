@@ -44,6 +44,16 @@ repositories and the thesis hold the same rules and checks:
 - **references** (`studykit.references`): a writeup's `references.bib` generated from
   `report/references.txt` (key and DOI per line) and the DOIs' doi.org records, cached, so an
   invented reference cannot enter it and a DOI that names another paper fails on its key;
+- **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes
+  `plan/overview.html` from `plan/overview.toml` (`overview example` prints a starter): one script-free file with open sections on top and folds
+  below, made of text, bar charts, tables, pictures (also drawn at build time by a tracked script), comparisons,
+  colour maps, folds and step flows. Every number is a placeholder for a
+  fact, a row of a git-tracked result file or a cited value; it refuses typed numbers (names such as `3D` are
+  listed under `terms`), unexplained Objective measures and absolute paths, prints which block claims each
+  measure, and marks wording whose numbers or Objective line changed until `overview confirm SECTION`. A page
+  shows at most 550 words of the writer's before a tap, and every open section but the aim holds a visual. The
+  schema and the known gaps are in the module's docstring. A picture inside a fold cannot be tapped to
+  enlarge;
 - **tests** (`studykit.testing`): the checks above, plus a clean build, venue
   limits, abbreviations spelled out at first use and units joined by a thin
   space.
@@ -98,6 +108,9 @@ command = "python -m pytest -q -m 'not slow and not release'"     # the default
 figure_look = true                 # false: no journal-look checks in save() (see "Figure look")
 panel_labels = true                # false: no panel-letter check in save(), no caption test
 panel_labels_allow = []            # figure labels or file stems exempt from the caption test
+own_authors = []                   # surnames of your group (matched to the .bib author field): the register report
+                                   # lists each citation of only their papers; unset, it says "not checked"
+joined_words_ok = []               # real words the joined-word check splits, e.g. ["pointwise"]
 machine_paths_allow = []           # globs of tracked files allowed to name a machine path
 machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # the default
 ```
@@ -121,7 +134,7 @@ drafts it built are force-pushed as the one-commit `drafts` branch once the remo
   them; with no paths, every paper's `sections/*.tex` from kit.toml. It fails if any word would move.
   `--check` changes nothing and exits 1 if a file would change.
 - `python -m studykit register [paper] [--out DIR]`: writes `report/register-<paper>.md`, lines a pattern
-  flags for a reader (R1, R4, R5, R6, the words of T1-T10, history wording, floats placed with h, files
+  flags for a reader (R1, R4, R5, R6, the words of T1-T10, history wording, sentences over 60 words, citations of only own papers, Method plan points that justify, files
   without `% !TeX root`, an unwritten brief); never a failure. `Register off: R4, T8` in
   `report/writing-terms.md` drops rules. A paper repo's pixi task: `register = "python -m studykit register"`.
 - `studykit.fresh.run(root, command)`: runs a command on the last commit in a local clone, with an
@@ -246,9 +259,15 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_table_captions_sit_below_a_tabularx`: no `\caption` before `\end{tabularx}`.
 - `test_every_section_has_a_label_on_the_next_line`: `\label{sec:...}` under (or beside) each `\section`.
 
+## Next release
+
+- `test_no_float_is_placed_with_h`: no figure or table with `h` or `H` in its placement (was a report line).
+- `test_a_divided_section_opens_with_a_paragraph`: R2, a section of three or more subsections has an opening paragraph.
+- `report/edits-<paper>.json` gains `new_words`, so a pulled joined word is caught; rerun `python -m studykit edits <paper>` once.
+
 ## Added in 1.24
 
-- `review build <paper>`: the open Overleaf feedback (each sentence holding pending tracked changes, each open comment with an optional draft from `report/review-<paper>.json`) as a one-screen phone page, every item shown on its PDF page with its sentence highlighted. `review apply <paper>` carries out the decisions copied from that page (`report/review-decisions-<paper>.json`): it accepts tracked changes on Overleaf, puts back the old wording of declined ones, applies drafted fixes, posts drafted replies and resolves the threads. Needs the `review` extra (pymupdf). Details in `review.py`. 1.24.1-1.24.3: each change shown as Before and After together, about six words around each change (inline Changes by a switch, the whole sentence on a tap), a red line where text that is not in the PDF sits, and highlights that hold across citations. 1.25.0: `build` also writes the items to `report/review-items-<paper>.json` for the paperstore viewer's Review tab, which writes the decisions file itself; each item's `quote` is the PDF's words at its boxes. 1.25.1: items are placed on the draft (`build/<paper>-draft/draft.pdf`), the PDF the viewer shows. 1.25.2: `build` refuses a drafted reply that mentions our own rules or tools (the reviewer sees only Overleaf).
+- `review build <paper>`: the open Overleaf feedback (each sentence holding pending tracked changes, each open comment with an optional draft from `report/review-<paper>.json`) as a one-screen phone page, every item shown on its PDF page with its sentence highlighted. `review apply <paper>` carries out the decisions copied from that page (`report/review-decisions-<paper>.json`): it pulls, accepts tracked changes on Overleaf, puts back the old wording of declined ones, applies drafted or edited fixes, pushes, posts replies and resolves the threads; `--dry-run` prints that plan with no network and no file change. Needs the `review` extra (pymupdf). Details in `review.py`. 1.24.1-1.24.3: each change shown as Before and After together, about six words around each change (inline Changes by a switch, the whole sentence on a tap), a red line where text that is not in the PDF sits, and highlights that hold across citations. 1.25.0: `build` also writes the items to `report/review-items-<paper>.json` for the paperstore viewer's Review tab, which writes the decisions file itself; each item's `quote` is the PDF's words at its boxes. 1.25.1: items are placed on the draft (`build/<paper>-draft/draft.pdf`), the PDF the viewer shows. 1.25.2: `build` refuses a drafted reply that mentions our own rules or tools (the reviewer sees only Overleaf).
 
 ## Added in 1.23
 

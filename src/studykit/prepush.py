@@ -230,12 +230,13 @@ def run_checks(root: str, sha: str, log: str) -> int:
         try:
             todo = expand(s["checks"], table)
             base_env = kit_env(clean_env(), clone, root)
+            prefixes = {name: env_path(root, table[name][1]) for name in todo}   # a missing one refuses before any check runs
         except (SystemExit, fetch.KitError) as e:
             say(f"refused: {e}")
             return 1
         for name in todo:
             cmd, env, _ = table[name]
-            prefix = env_path(root, env)
+            prefix = prefixes[name]
             e = {**base_env, "HOME": str(home), "STUDYKIT_NO_UPDATE": "1", "STUDYKIT_FRESH": "1", "STUDYKIT_PREPUSH": "1",
                  "PATH": f"{prefix}/bin:{os.environ['PATH']}", "CONDA_PREFIX": str(prefix), "PIXI_PROJECT_ROOT": str(clone),
                  # the user's caches stay (Tectonic's bundle: without it each draft downloads it again, minutes)
