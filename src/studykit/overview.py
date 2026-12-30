@@ -2048,6 +2048,10 @@ def main(argv: list[str]) -> int:
     """The `overview` command; the exit status. An error no refusal names is one line and exit status 2."""
     try:
         return command(argv)
+    except ModuleNotFoundError as e:
+        print(f"this python lacks the module {e.name!r}, which a script of the project needs: run the command in the "
+              f"project's environment (for example `pixi run python -m studykit overview ...`)", file=sys.stderr)
+        return 2
     except Exception as e:
         print(f"internal error: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
         return 2

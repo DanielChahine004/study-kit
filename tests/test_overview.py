@@ -2530,3 +2530,14 @@ def test_tryit_log_axis_over_many_decades_keeps_its_labels_apart(tmp_path):
 
 def test_tryit_the_example_row_is_labelled_as_an_error(tmp_path):
     assert 'label = "Far edge error"' in run(tmp_path, "example").stdout
+
+
+def test_a_module_this_python_lacks_is_named_with_the_way_out(monkeypatch, capsys):
+    # a project's drawing script imported numpy under a python without it: "internal error: ModuleNotFoundError"
+    def lacks(argv):
+        raise ModuleNotFoundError("No module named 'numpy'", name="numpy")
+    from studykit import overview
+    monkeypatch.setattr(overview, "command", lacks)
+    assert overview.main(["check"]) == 2
+    err = capsys.readouterr().err
+    assert "internal error" not in err and "numpy" in err and "project's environment" in err, err
