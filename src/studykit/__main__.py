@@ -16,6 +16,7 @@ python -m studykit sync       before the tests. kit.toml names the kit: write th
                               Still pinned in pixi.toml: move the pin to a newer release. Never fails, and
                               updates nothing offline, in CI, or with STUDYKIT_NO_UPDATE=1
 python -m studykit overview check|build|confirm   a project's checked one-page overview (see overview.py)
+python -m studykit overview value   traced result-file values: JSON slots on stdin, one answer per line
 python -m studykit purpose <paper>   print a skeleton purpose plan for a paper (never writes a file)
 python -m studykit references [--fetch|--refresh]   references.bib from report/references.txt (see references.py)
 python -m studykit references --entry Key...   the store's entries, ready to paste into a hand-written .bib

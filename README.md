@@ -65,7 +65,9 @@ repositories and the thesis hold the same rules and checks:
   measure, and marks wording whose numbers or Objective line changed until `overview confirm SECTION`. A page
   shows at most 550 words of the writer's before a tap, and every open section but the aim holds a visual. The
   schema and the known gaps are in the module's docstring. A picture inside a fold cannot be tapped to
-  enlarge;
+  enlarge. `overview value` reads one JSON slot per stdin line (`file`, `col`, `where` or `tag`, optional `rows`,
+  `fmt`) from the same result files and prints, per line, the value, its text, the file's commit and blob id, or
+  an error; it refuses a file with uncommitted changes;
 - **tests** (`studykit.testing`): the checks above, plus a clean build, venue
   limits, abbreviations spelled out at first use and units joined by a thin
   space.
