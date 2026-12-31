@@ -197,7 +197,7 @@ def test_a_format_that_does_not_fit_is_refused(tmp_path, col, fmt):
 
 
 def test_a_json_float_without_fmt_is_refused(tmp_path):
-    assert "needs a format" in refused(project(tmp_path), slot("pet.sobp", "results/b.json", tag="dev"))
+    assert "needs fmt" in refused(project(tmp_path), slot("pet.sobp", "results/b.json", tag="dev"))
 
 
 @pytest.mark.parametrize("asked, said", [
@@ -214,6 +214,41 @@ def test_a_json_float_without_fmt_is_refused(tmp_path):
 ])
 def test_a_bad_slot_line_is_refused(tmp_path, asked, said):
     assert said in refused(project(tmp_path), asked)
+
+
+# --- where on JSON cells, and the slot's own words ---------------------------------------------
+
+def typed_cells(tmp_path: Path, rows: list) -> Path:
+    """A project that also holds `rows` as results/w.json."""
+    repo = project(tmp_path)
+    (repo / "results/w.json").write_text(json.dumps(rows))
+    commit(repo)
+    return repo
+
+
+@pytest.mark.parametrize("cell, where", [(200, "k:200"), (True, "k:true"), (False, "k:false"), (0.5, "k:0.5"),
+                                         ("200", "k:200")],
+                         ids=["int", "true", "false", "float", "string-as-before"])
+def test_where_matches_a_json_cell_by_its_json_text(tmp_path, cell, where):
+    repo = typed_cells(tmp_path, [{"k": cell, "n": 3}, {"k": "other", "n": 4}])
+    code, (out,) = call(repo, slot("n", "results/w.json", where=where))
+    assert code == 0, out
+    assert out["value"] == 3
+
+
+@pytest.mark.parametrize("cell, where", [(200, "k:200.0"), (True, "k:True"), (True, "k:1"), (1, "k:true")])
+def test_where_with_another_json_text_matches_no_row(tmp_path, cell, where):
+    repo = typed_cells(tmp_path, [{"k": cell, "n": 3}])
+    assert "matches no row" in refused(repo, slot("n", "results/w.json", where=where))
+
+
+@pytest.mark.parametrize("asked", [
+    slot(fmt="08.2f"), slot(fmt="x"), slot(fmt="d"), slot("word", fmt=".2f"),
+    slot("pet.sobp", "results/b.json", tag="dev"), slot("pet.sobp", "results/b.json", tag="dev", fmt="d"),
+], ids=["width", "type", "int-of-text", "word", "float-without", "int-of-float"])
+def test_an_error_calls_it_fmt(tmp_path, asked):
+    said = refused(project(tmp_path), asked)
+    assert "fmt" in said and "format" not in said, said
 
 
 # --- the whole call ----------------------------------------------------------------------------

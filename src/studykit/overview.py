@@ -657,9 +657,10 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
     return found
 
 
-def one_cell(rel: RelPath, rows: list[dict], where: dict, column: str) -> tuple[object, str]:
+def one_cell(rel: RelPath, rows: list[dict], where: dict, column: str,
+             by_json_text: bool = False) -> tuple[object, str]:
     """The cell at `column` of the one row of `rows` (the result file `rel`) that `where` selects, and the selector
-    said in words."""
+    said in words. `by_json_text`: the wanted values are text, and a JSON cell that is no string matches its JSON text."""
     text_file = Path(rel).suffix.lower() != ".json"
     get = (lambda r, k: (r.get(k) is not None, r.get(k))) if text_file else dotted
     for key in (*where, column):
@@ -670,6 +671,8 @@ def one_cell(rel: RelPath, rows: list[dict], where: dict, column: str) -> tuple[
         found, have = get(row, key)
         if text_file:
             return found and have == str(want)
+        if by_json_text and isinstance(have, (bool, int, float, type(None))):
+            return found and json.dumps(have) == want
         return found and have == want and isinstance(have, bool) == isinstance(want, bool)
 
     hits = [r for r in rows if all(same(r, k, v) for k, v in where.items())]
@@ -755,8 +758,8 @@ def slot_value(root: Path, line: bytes, cache: dict) -> dict:
         raise OverviewError("fmt is empty: leave it out for the cell's own text")
     source = once(cache, slot["file"], lambda: traced(root, slot["file"]))
     rows = once(cache, (source.path, rows_key), lambda: read_rows(source.path, rows_key))
-    value, _ = one_cell(source.file, rows, where, column)
-    text = check_value(Value(EntryName("slot"), shown(value, spec), "", ())).text
+    value, _ = one_cell(source.file, rows, where, column, by_json_text="where" in slot)
+    text = check_value(Value(EntryName("slot"), shown(value, spec, "fmt"), "", ())).text
     check_value(Value(EntryName("slot"), str(value), "", ()))
     if source.path.suffix.lower() != ".json":            # a CSV or TSV cell is all text
         value = as_number(value)
@@ -806,10 +809,10 @@ def numeric(value: object) -> float | None:
     return int(number) if isinstance(value, int) else number
 
 
-def check_format(spec: str) -> None:
+def check_format(spec: str, word: str = "format") -> None:
     """Refuse a format spec that could put digits of its own on the page."""
     if not FORMAT.fullmatch(spec):
-        raise OverviewError(f"format {spec!r}: only a sign, a thousands separator, a precision and a type")
+        raise OverviewError(f"{word} {spec!r}: only a sign, a thousands separator, a precision and a type")
 
 
 def unsigned_zero(text: str) -> str:
@@ -839,23 +842,25 @@ def count_words(text: str) -> int:
     return total
 
 
-def shown(value: object, spec: str | None) -> str:
-    """A cell as page text, formatted with `spec`; a text cell with a spec is read as a number first."""
+def shown(value: object, spec: str | None, word: Literal["format", "fmt"] = "format") -> str:
+    """A cell as page text, formatted with `spec`; a text cell with a spec is read as a number first. `word` is what
+    the caller calls a spec, for the refusals."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)) or value == "":
         raise OverviewError(f"the cell holds {value!r}, not a number or a word (no value)")
     if isinstance(value, str) and CONTROL.search(value):
         raise OverviewError(f"the cell holds {value!r}: a control character")
     if spec is None:
         if isinstance(value, float):
-            raise OverviewError(f"{value!r} needs a format (for example format = \".2f\")")
+            need = 'a format (for example format = ".2f")' if word == "format" else "fmt (for example .2f)"
+            raise OverviewError(f"{value!r} needs {need}")
         return str(value)
-    check_format(spec)
+    check_format(spec, word)
     number = value
     if isinstance(value, str):
         try:
             number = int(value) if spec.endswith("d") else float(value)
         except ValueError as e:
-            raise OverviewError(f"the cell holds {value!r}, not a number (no value to format)") from e
+            raise OverviewError(f"the cell holds {value!r}, not a number (no value {'to format' if word == 'format' else 'for fmt'})") from e
     if isinstance(number, float) and not math.isfinite(number):
         raise OverviewError(f"the cell holds {value!r}: no value")
     try:
@@ -863,7 +868,8 @@ def shown(value: object, spec: str | None) -> str:
     except OverflowError as e:
         raise OverviewError("it holds an integer too large for a number") from e
     except ValueError as e:
-        raise OverviewError(f"format {spec!r} does not fit {value!r}: {e}") from e
+        why = f": {e}" if word == "format" else ""          # Python's own words say "format"
+        raise OverviewError(f"{word} {spec!r} does not fit {value!r}{why}") from e
 
 
 def date_value(name: EntryName, entry: dict) -> Value:
@@ -2175,7 +2181,8 @@ commands:
   example           print a starter plan/overview.toml to copy and edit
   value             one JSON slot per stdin line -> one traced value per line: {"file", "col", "where": "COL:VALUE"
                     or "tag", "rows": JSON key, "fmt"} -> {"value", "text", "file", "commit", "blob", "col", "row"}
-                    or {"error"}; exit 1 where any is an error. A file with uncommitted changes is refused
+                    or {"error"}; exit 1 where any is an error. A file with uncommitted changes is refused.
+                    VALUE matches a JSON number, true, false or null by its JSON text
 
 files, under the project root (the nearest folder with kit.toml, else the current one):
   reads   plan/overview.toml, the result files and pictures it names, kit.toml where there is one, and
