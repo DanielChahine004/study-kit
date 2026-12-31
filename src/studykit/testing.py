@@ -159,21 +159,45 @@ def _first_difference(stored, now, at=""):
     return None if stored == now else at
 
 
+# render_json as `write` computes it, one paper in a new process: in the test session a file that a cached loader
+# already read is not opened again, so it would be missing from the facts' "reads"
+_RENDER_LIST = """
+import json, sys
+from pathlib import Path
+from studykit import sources as S
+paper, out, aliases = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+S.aliases = lambda _: aliases
+Path(out).write_text(S.render_json(paper, S.facts(paper), S.uses(paper)), encoding="utf-8")
+"""
+
+
+def _present_list(paper, aliases):
+    """The source list of the present paper, with the given aliases in place of a paper store's."""
+    kit = str(Path(__file__).resolve().parents[1])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [kit, os.environ.get("PYTHONPATH")]))}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "list.json"
+        r = subprocess.run([sys.executable, "-c", _RENDER_LIST, paper, str(out), json.dumps(aliases)],
+                           cwd=ROOT, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, f"{paper}: its source list cannot be computed:\n{r.stdout}{r.stderr}"
+        return json.loads(out.read_text(encoding="utf-8"))
+
+
 @pytest.mark.parametrize("paper", PAPERS, **_ids)
-def test_source_list_is_current(paper, monkeypatch):
+def test_source_list_is_current(paper):
     """report/sources-<paper>.json is what studykit.sources would write for the present paper.
 
     Not compared: every "commit" field (a new commit alone must not make the list stale), and
-    "aliases", which only a paper store can give: the stored ones are used, so the result is the
-    same with and without a store. The .md written beside the list is not compared either (its
-    commit links are inline)."""
-    from studykit import sources as S
+    "aliases", which only a paper store can give: the stored ones are used to render the other
+    fields, so the result is the same with and without a store. The .md written beside the list is
+    not compared either (its commit links are inline)."""
     name = f"report/sources-{paper}.json"
     if not (ROOT / name).exists():
         pytest.skip(f"no {name} yet")
     stored = json.loads((ROOT / name).read_text(encoding="utf-8"))
-    monkeypatch.setattr(S, "aliases", lambda _: stored.get("aliases", {}))
-    now = json.loads(S.render_json(paper, _facts(paper), S.uses(paper)))
+    now = _present_list(paper, stored.get("aliases", {}))
+    stored.pop("aliases", None)
+    now.pop("aliases")
     key = _first_difference(_without_commits(stored), _without_commits(now))
     assert key is None, f"{name} is stale: run step3_outputs/sources.py {paper} (first difference: {key})"
 

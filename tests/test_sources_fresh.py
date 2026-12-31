@@ -114,3 +114,41 @@ def test_a_paper_with_no_list_is_skipped_and_none_is_written(repo: Path) -> None
     out = ok(check(repo))
     assert "1 skipped" in out and LIST in out, out
     assert not (repo / LIST).exists()
+
+
+def test_a_list_written_before_aliases_were_recorded_passes(repo: Path) -> None:
+    refresh(repo)
+    data = json.loads((repo / LIST).read_text())
+    del data["aliases"]
+    (repo / LIST).write_text(json.dumps(data))
+    assert "1 passed" in ok(check(repo))
+
+
+SHARED = """import functools
+
+from studykit.sources import Facts
+
+F = Facts()
+
+
+@functools.cache
+def rows():
+    with open("results/a.csv") as f:
+        return f.read().split()
+
+
+@F
+def numbers():
+    return {"edge": rows()[-1]}
+"""
+
+
+def test_a_loader_two_papers_share_does_not_make_the_second_list_stale(repo: Path) -> None:
+    """Each list is written by its own process, where the cached file is opened and so recorded."""
+    write(repo, {"kit.toml": '[papers.paper]\nfacts = "facts_mod"\n[papers.second]\nfacts = "facts_two"\n',
+                 "shared.py": SHARED, "facts_mod.py": "from shared import F\n", "facts_two.py": "from shared import F\n",
+                 "second/main.tex": MAIN, "second/references.bib": BIB})
+    commit(repo, "two papers")
+    for p in ("paper", "second"):
+        ok(run(repo, "-m", "studykit.sources", p, store=False))
+    assert "2 passed" in ok(check(repo))
