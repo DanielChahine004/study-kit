@@ -152,3 +152,14 @@ def test_a_loader_two_papers_share_does_not_make_the_second_list_stale(repo: Pat
     for p in ("paper", "second"):
         ok(run(repo, "-m", "studykit.sources", p, store=False))
     assert "2 passed" in ok(check(repo))
+
+
+def test_compiling_an_import_is_not_reading_a_source(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A first run writes each imported module's bytecode through a temporary file beside it."""
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    write(repo, {"helper.py": "UNIT = 1\n"})
+    edit(repo, "facts_mod.py", "def numbers():\n", "def numbers():\n    import helper\n")
+    refresh(repo)
+    reads = json.loads((repo / LIST).read_text())["facts"]["edge"]["reads"]
+    assert [r["path"] for r in reads] == ["results/a.csv"]
