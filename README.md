@@ -127,6 +127,26 @@ machine_paths_allow = []           # globs of tracked files allowed to name a ma
 machine_paths_exclude = ["*.lock", "*.log", "results/*", "build/*", "correspondence.md", "plan/*"]   # the default
 ```
 
+## Helpers a study imports
+
+A study imports these from the kit and keeps no copy of its own. The project's root is always an argument.
+
+- `studykit.provenance`: `made_by(path, root)` (the command a result records), `file_sha256(path)`,
+  `stamp(reads, root, command)` (the `command`, `inputs` and `input_sha256` a tool writes with its result) and
+  `stale(outputs, command, root, accepts=..., check=...)` (for study.py: which outputs are out of date, and why;
+  `accepts` and `check` carry what is particular to the study);
+- `studykit.tables`: `num(x, places=2, dash="--")` (a number as the manuscript prints it) and `load(path)`
+  (a JSON result, None while it does not exist, the rows of a `{"command", "inputs", "rows"}` record).
+
+```python
+# step1_tools/common.py
+from studykit.provenance import made_by, stamp
+# step3_outputs/tables.py
+from studykit.tables import load, num
+# study.py
+from studykit.provenance import stale
+```
+
 ## Checks before each push
 
 With a `[prepush]` table in kit.toml, `python -m studykit sync` (run by the `test` task) installs a

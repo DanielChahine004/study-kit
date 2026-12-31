@@ -106,7 +106,8 @@ character. A fact may be LaTeX with `$`, `\times`, `\,` or
 a power of ten (`10^{-5}`, `3 \times 10^{-5}`), shown with a superscript; a bar measures its value.
 
 A result file or picture must be tracked by git, and so must the file a symlink leads to; nothing outside the
-project is read. A section's date is the latest commit date of its result files and of its facts' code, with
+project is read. Where a folder of the project is a repository of its own (plan/, say), each file is looked up and
+dated in the nearest repository above it. A section's date is the latest commit date of its result files and of its facts' code, with
 "uncommitted changes" where one of them is changed. A fact that reads a git-ignored file is labelled that way,
 not refused.
 
@@ -477,13 +478,28 @@ def both(root: Path, rel: str, what: str) -> list[str]:
     return list(dict.fromkeys((rel, real.relative_to(root).as_posix())))
 
 
+def repository(root: Path, rel: str) -> Path:
+    """The folder git is run in for the project's file `rel`: the nearest one above it that holds a `.git` (a project
+    may keep a folder, such as plan/, as its own repository), else the root, from which git looks further up."""
+    for parent in (root / rel).parents:
+        if parent == root or (parent / ".git").exists():
+            return parent
+    raise OverviewError(f"{rel} is not inside the project")
+
+
+def git_file(root: Path, rel: str, *args: str) -> subprocess.CompletedProcess:
+    """`git ARGS -- FILE`, run in the repository that encloses the project's file `rel`."""
+    repo = repository(root, rel)
+    return git(repo, *args, "--", (root / rel).relative_to(repo).as_posix())
+
+
 def project_file(root: Path, rel: str, what: str, tracked: bool = True) -> Path:
     """The path of a project file that must exist and, unless said otherwise, be tracked (a link's target too)."""
     names = both(root, rel, what)
     path = root / rel
     if not path.is_file():
         raise OverviewError(f"{what} {rel} is missing")
-    if tracked and any(git(root, "ls-files", "--error-unmatch", "--", n).returncode for n in names):
+    if tracked and any(git_file(root, n, "ls-files", "--error-unmatch").returncode for n in names):
         raise OverviewError(f"{what} {rel} is not tracked by git")
     return path
 
@@ -860,7 +876,17 @@ def resolve_entry(root: Path, name: EntryName, entry: object, facts: dict, objec
 
 
 def repository_state(root: Path) -> dict[str, str]:
-    """Each path `git status` lists in the repository of `root`, with its status and a hash of what it holds."""
+    """Each path `git status` lists, with its status and a hash of what it holds: in the repository of `root` and, where
+    plan/ is a repository of its own, in that one too."""
+    state = changes(root)
+    plan = repository(root, PLAN)
+    if plan != root:
+        state.update({(plan / path).relative_to(root).as_posix(): held for path, held in changes(plan).items()})
+    return state
+
+
+def changes(root: Path) -> dict[str, str]:
+    """`repository_state` of the one repository holding `root`, paths relative to its top folder."""
     top = git(root, "rev-parse", "--show-toplevel")
     listed = git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
     if top.returncode or listed.returncode:
@@ -1619,10 +1645,10 @@ def commit_date(root: Path, files: list[RelPath], together: list[RelPath] = []) 
     """The latest commit date of the files, saying so where one, or one of `together`, has uncommitted changes."""
     dates, dirty = [], False
     for f in dict.fromkeys(n for rel in together for n in both(root, rel, "file") if (root / n).is_file()):
-        dirty = dirty or bool(git(root, "status", "--porcelain", "--ignored", "--", f).stdout.strip())
+        dirty = dirty or bool(git_file(root, f, "status", "--porcelain", "--ignored").stdout.strip())
     for f in dict.fromkeys(n for rel in files for n in both(root, rel, "file")):
-        log = git(root, "log", "-1", "--format=%cs", "--", f)
-        status = git(root, "status", "--porcelain", "--ignored", "--", f)
+        log = git_file(root, f, "log", "-1", "--format=%cs")
+        status = git_file(root, f, "status", "--porcelain", "--ignored")
         if log.returncode or status.returncode:
             raise OverviewError(f"git cannot date {f}: {(log.stderr or status.stderr).strip()}")
         dates += log.stdout.split()
@@ -1720,7 +1746,7 @@ def resolve(root: Path, claude: str = "CLAUDE.md", forbid: tuple[str, ...] = (),
         names = both(root, claude, "Objective file")
         objective = objective_section(root / claude)
         claude_ok = True
-        objective_dirty = any(git(root, "status", "--porcelain", "--ignored", "--", n).stdout.strip() for n in names)
+        objective_dirty = any(git_file(root, n, "status", "--porcelain", "--ignored").stdout.strip() for n in names)
     except OverviewError as e:
         problems += e.problems
     values: dict[EntryName, Value] = {}
@@ -1872,7 +1898,7 @@ def references(root: Path, values: dict[EntryName, Value], facts: dict) -> dict[
     """Markdown for each value's code and result files: linked as studykit.sources links them in a paper
     repository, else the path and the commit that last changed it."""
     refs = list(dict.fromkeys(r for v in values.values() for r in (v.code, *v.files) if r))
-    commits = {p: git(root, "log", "-1", "--format=%h", "--", p).stdout.strip() for p in (r.partition("#")[0] for r in refs)}
+    commits = {p: git_file(root, p, "log", "-1", "--format=%h").stdout.strip() for p in (r.partition("#")[0] for r in refs)}
     if facts:
         sources = sys.modules["studykit.sources"]
         return {r: sources.link(r, commits) for r in refs}
