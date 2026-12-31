@@ -259,11 +259,11 @@ def render_blocks(blocks: tuple[Block, ...], measure: bool, said: set[str], keye
                     cls = "in" if n == 0 else "out" if n == len(b.steps) - 1 else "st"
                     thumbs = "".join(f"<div>{img(i)}{rich(i.label)}</div>" for i in step.images)
                     thumbs = f'<div class="th">{thumbs}</div>' if thumbs else ""
-                    said = step.text
+                    label = step.text                # not `said`: a fold after this flow reads that set
                     if cls == "st":                  # numbered here: a typed number is refused
-                        bold = "**" if said.startswith("**") else ""
-                        said = f"{bold}{n}. {said[len(bold):]}"
-                    text = f"<div>{rich(said)}</div>" if thumbs or cls != "st" else rich(said)
+                        bold = "**" if label.startswith("**") else ""
+                        label = f"{bold}{n}. {label[len(bold):]}"
+                    text = f"<div>{rich(label)}</div>" if thumbs or cls != "st" else rich(label)
                     items.append(f'<li class="{cls}">{text}{thumbs}</li>')
                 out.append(f'<ol class="flow{" row" if b.row else ""}">' + "".join(items) + "</ol>")
     close_pair()
