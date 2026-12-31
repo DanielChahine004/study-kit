@@ -2541,3 +2541,58 @@ def test_a_module_this_python_lacks_is_named_with_the_way_out(monkeypatch, capsy
     assert overview.main(["check"]) == 2
     err = capsys.readouterr().err
     assert "internal error" not in err and "numpy" in err and "project's environment" in err, err
+
+
+# --- a fold after a flow; a plan folder with its own repository -------------------------------
+
+def test_a_fold_after_a_flow_is_built(tmp_path):
+    fold = '\n[[section.body]]\ntype = "fold"\nsummary = "more"\nbody = [{ type = "text", text = "Hidden **words**." }]\n'
+    repo = project(tmp_path, TOML.replace(BOXES, BOXES + fold, 1))
+    r = run(repo, "build")
+    assert r.returncode == 0, r.stderr
+    assert "<summary>more</summary><p>Hidden <b>words</b>.</p></details>" in (repo / "plan/overview.html").read_text()
+
+
+def nested(tmp_path: Path) -> Path:
+    """A project whose plan/ folder is its own repository, which the outer one ignores; the dose is cited from it."""
+    repo = project(tmp_path, sub("results/b.json", "plan/b.json"), files={"plan/b.json": json.dumps(ROWS)})
+    git(repo, "rm", "-rq", "--cached", "plan")
+    (repo / ".gitignore").write_text("plan/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "plan has its own repository")
+    git(repo / "plan", "init", "-q", "-b", "main")
+    git(repo / "plan", "add", "-A")
+    git(repo / "plan", "commit", "-qm", "plan", date="2026-05-06T12:00:00")
+    return repo
+
+
+def test_files_of_both_repositories_are_cited_and_dated_each_by_its_own(tmp_path):
+    repo = nested(tmp_path)
+    r = run(repo, "build")
+    assert r.returncode == 0, r.stderr
+    page = (repo / "plan/overview.html").read_text()
+    assert "The far edge is off by 0.21 millimetres." in page and "The dose error is 2.6 percent." in page
+    assert "Results saved 2026-03-04<" in page and "Results saved 2026-05-06<" in page
+    assert "uncommitted" not in page
+
+
+@pytest.mark.parametrize("name, said", [("plan/new.json", "not tracked by git"), ("plan/gone.json", "is missing")])
+def test_an_untracked_or_missing_file_of_the_nested_repository_is_refused(tmp_path, name, said):
+    repo = nested(tmp_path)
+    (repo / "plan/new.json").write_text(json.dumps(ROWS))
+    toml = repo / "plan/overview.toml"
+    toml.write_text(toml.read_text().replace("plan/b.json", name))
+    (line,) = refused(repo)
+    assert name in line and said in line
+
+
+def test_a_drawing_script_may_not_change_the_nested_repository(tmp_path):
+    repo = nested(tmp_path)
+    (repo / "draw.py").write_text("open('plan/b.json', 'a').write(' ')\n")
+    git(repo, "add", "draw.py")
+    git(repo, "commit", "-qm", "script")
+    toml = repo / "plan/overview.toml"
+    toml.write_text(toml.read_text() + '\n[[section.body]]\ntype = "picture"\ndraw = "draw.py"\n'
+                    'data = ["plan/b.json"]\ncaption = "c"\nalt = "a"\n')
+    r = run(repo, "build")
+    assert r.returncode == 1 and "changed files of the repository" in r.stderr and "plan/b.json" in r.stderr, r.stderr
