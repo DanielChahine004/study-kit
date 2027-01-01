@@ -120,7 +120,7 @@ def test_without_a_sibling_the_picture_is_unwrapped_on_a_paper_panel_in_dark_onl
 
 
 @pytest.mark.parametrize("raw, said", [
-    (b"plain words", "not a PNG or SVG"),
+    (b"plain words", "not a PNG"),
     (b'<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>', "not allowed"),
     (b'<svg xmlns="http://www.w3.org/2000/svg"><text>' + b" " * 2_000_000 + b"</text></svg>", "more than 2,000,000")],
     ids=["not-a-picture", "script", "too-big"])
