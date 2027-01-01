@@ -298,6 +298,12 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 
 ## Next release
 
+- The `overview` page follows the viewer's light or dark theme. What a project's figure script should do: for a
+  picture `NAME.svg` or `NAME.png`, also write `NAME.dark.svg` or `.png` beside it, at the same size (for a `draw` script: `OUT`'s
+  sibling, `out.with_name(out.stem + ".dark" + out.suffix)`), and commit it unless `produced_by` makes it. A
+  picture with no such sibling is shown unchanged on a light panel, so its ink must read on light. A figure with a
+  transparent background and ink that reads on both themes goes without the panel when written under both names.
+  Run `overview build` again; a section whose pictures gain a variant asks to be confirmed again.
 - `test_no_float_is_placed_with_h`: no figure or table with `h` or `H` in its placement (was a report line).
 - `test_a_divided_section_opens_with_a_paragraph`: R2, a section of three or more subsections has an opening paragraph.
 - `report/edits-<paper>.json` gains `new_words`, so a pulled joined word is caught; rerun `python -m studykit edits <paper>` once.

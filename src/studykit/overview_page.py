@@ -11,43 +11,64 @@ from studykit.overview import (Bar, Bars, Block, CITED, Compare, CompareRow, END
                                count_words)
 
 
+# The page's own colours, (light, dark) by variable name: the style sheet names no colour, so that it follows the
+# viewer's theme. Data colours (bars, maps) are the same in both. `paper` is the light panel behind a picture that
+# has no dark variant; in a light theme the card is already light.
+THEME: dict[str, tuple[str, str]] = {
+    "page": ("#f4f4f2", "#17181a"), "card": ("#fff", "#212326"), "ink": ("#1b1b1b", "#e4e4e1"),
+    "muted": ("#666", "#a8abaf"), "soft": ("#444", "#c6c8ca"), "faint": ("#555", "#b1b4b8"),
+    "line": ("#e3e3e3", "#3c4044"), "axis": ("#999", "#7c8086"), "rail": ("#666", "#8b8f94"),
+    "link": ("#0000ee", "#8ec5ff"), "visited": ("#551a8b", "#c5a8f2"), "summary": ("#0b5c8c", "#7cc0ee"),
+    "in": ("#eef3f7", "#23303b"), "step": ("#f6f1e8", "#322c22"), "out": ("#eaf4ec", "#223228"),
+    "gap": ("#fff4d6", "#393121"), "check-line": ("#c99700", "#a98200"), "check-ink": ("#5c4300", "#f0d78a"),
+    "paper": ("transparent", "#ecece8"), "paper-radius": ("0", "2px")}
+
+
+def variables(theme: int) -> str:
+    """The declarations of THEME's light (0) or dark (1) colours."""
+    return ";".join(f"--{name}:{colours[theme]}" for name, colours in THEME.items())
+
+
 # The approved page shell.
-CSS = """
-:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f4f4f2;color:#1b1b1b;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
+CSS = f":root{{color-scheme:light dark;{variables(0)}}}\n@media (prefers-color-scheme: dark){{:root{{{variables(1)}}}}}" + """
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
 main{max-width:1100px;margin:0 auto;padding:8px}header{padding:2px 2px 8px}h1{font-size:20px;line-height:1.2;margin:0 0 4px}
-section,main>.wide>details{background:#fff;border-radius:10px;padding:10px;margin:0 0 7px;min-width:0}
-h2{font-size:16.5px;line-height:1.25;margin:0;text-wrap:balance}h3{font-size:14px;margin:9px 0 0;border-top:2px solid #1b1b1b;padding-top:5px}
-h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:11.5px;color:#666;margin:0 0 5px}.s{font-size:12.5px;color:#444;line-height:1.35}
+section,main>.wide>details{background:var(--card);border-radius:10px;padding:10px;margin:0 0 7px;min-width:0}
+h2{font-size:16.5px;line-height:1.25;margin:0;text-wrap:balance}h3{font-size:14px;margin:9px 0 0;border-top:2px solid var(--ink);padding-top:5px}
+h4{font-size:13px;margin:9px 0 3px}p{margin:5px 0;text-wrap:pretty}.d{font-size:11.5px;color:var(--muted);margin:0 0 5px}.s{font-size:12.5px;color:var(--soft);line-height:1.35}
 .r{display:grid;grid-template-columns:96px 1fr 62px;gap:6px;align-items:center;font-size:12.5px;margin:2px 0}
 .g{display:grid;grid-template-columns:76px 1fr 1fr;column-gap:14px;align-items:center;font-size:12px;line-height:17px}
 .g.hd{margin-top:8px;font-weight:700;line-height:1.25}.c{display:grid;grid-template-columns:1fr 44px;gap:4px;align-items:center}
-.t{display:block;height:10px;position:relative}.t b{position:absolute;top:-2px;bottom:-2px;border-left:2px solid #1b1b1b}.t i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0}.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.sub{font-size:12px;color:#444;margin:4px 0 1px}
+.t{display:block;height:10px;position:relative}.t b{position:absolute;top:-2px;bottom:-2px;border-left:2px solid var(--ink)}.t i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0}.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sub{font-size:12px;color:var(--soft);margin:4px 0 1px}
 .key{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.key i{display:inline-block;width:10px;height:10px;margin-right:4px}
 .cr{display:grid;grid-template-columns:96px 1fr;gap:6px;align-items:center;font-size:12.5px;margin:6px 0}.cb{position:relative}
 .cv{display:grid;grid-template-columns:1fr 62px;gap:6px;align-items:center;margin:1px 0}
-.tk{position:absolute;left:0;right:68px;top:0;bottom:0}.tk i{position:absolute;top:0;bottom:0;border-left:2px solid #1b1b1b}
-.tl{font-size:11px;color:#555;margin-right:68px;text-align:right}.g .tl{margin-right:48px}.tl.lower{text-align:left}
+.tk{position:absolute;left:0;right:68px;top:0;bottom:0}.tk i{position:absolute;top:0;bottom:0;border-left:2px solid var(--ink)}
+.tl{font-size:11px;color:var(--faint);margin-right:68px;text-align:right}.g .tl{margin-right:48px}.tl.lower{text-align:left}
 .hm{display:block;width:100%;max-height:420px;margin:4px 0}.lg{display:flex;gap:6px;align-items:center;font-size:12px}
-.lg i{display:block;flex:1;max-width:220px;height:10px}.ax{font-size:11.5px;color:#555}
-.lx{display:block;width:100%;max-width:252px;overflow:visible}.lx text{font-size:14.9px}.lx tspan{font-size:10.5px}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
-img{max-width:100%;display:block;margin:0 auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
+.lg i{display:block;flex:1;max-width:220px;height:10px}.ax{font-size:11.5px;color:var(--faint)}
+.lx{display:block;width:100%;max-width:252px;overflow:visible}.lx text{font-size:14.9px;fill:var(--faint)}.lx line{stroke:var(--axis)}.lx line.at{stroke:var(--ink)}.lx tspan{font-size:10.5px}.pt{display:flex;gap:14px;font-size:12px}.pt i{display:inline-block;width:8px;height:8px;border-radius:4px;margin-right:4px}
+a{color:var(--link)}a:visited{color:var(--visited)}
+/* the shadow pads the paper panel without moving anything */
+img{max-width:100%;display:block;margin:0 auto;background:var(--paper);box-shadow:0 0 0 3px var(--paper);border-radius:var(--paper-radius)}
+picture{display:contents}picture img{background:none;box-shadow:none;border-radius:0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0;text-align:center;font-size:12.5px}
 .pair img{width:100%;max-width:146px}
-summary{cursor:pointer;color:#0b5c8c;padding:6px 0 2px;font-size:13px}
+summary{cursor:pointer;color:var(--summary);padding:6px 0 2px;font-size:13px}
 .wide>details>summary{font-size:14px;font-weight:600;padding:0}.wide>details[open]>summary{margin-bottom:6px}
-table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}th,td{text-align:right;padding:3px 4px;border-bottom:1px solid #e3e3e3}th:first-child,td:first-child{text-align:left}
+table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}th,td{text-align:right;padding:3px 4px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
 .flow{list-style:none;padding:0;margin:6px 0}.flow li{border-radius:8px;padding:6px 9px;position:relative;margin-bottom:14px}
-.flow li:not(:last-child):after{content:"\\2193";position:absolute;left:50%;bottom:-16px;font-size:13px;line-height:16px;color:#555}
-.in{background:#eef3f7}.st{background:#f6f1e8}.out{background:#eaf4ec;margin-bottom:0!important}
+.flow li:not(:last-child):after{content:"\\2193";position:absolute;left:50%;bottom:-16px;font-size:13px;line-height:16px;color:var(--faint)}
+.in{background:var(--in)}.st{background:var(--step)}.out{background:var(--out);margin-bottom:0!important}
 .in{display:flex;gap:8px;align-items:center}.th{display:flex;gap:4px;text-align:center;font-size:12px;flex:none}.th img{width:70px}
 .out{display:flex;gap:10px;align-items:center}.out img{width:70px;margin:0;flex:none}
 @media(min-width:600px){.flow.row{display:flex;gap:16px;align-items:stretch}.flow.row li{flex:1 1 0;min-width:0;margin:0;text-align:center}
 .flow.row li:not(:last-child):after{content:"\\2192";left:auto;right:-15px;bottom:auto;top:50%;transform:translateY(-50%)}
 .flow.row .in,.flow.row .out{flex-direction:column;justify-content:center}.flow.row .th{justify-content:center}}
-.gap{background:#fff4d6;border-radius:10px;padding:8px 10px;margin:0 0 8px}.gap p{margin:0}
+.gap{background:var(--gap);border-radius:10px;padding:8px 10px;margin:0 0 8px}.gap p{margin:0}
 ul.n{padding-left:18px;margin:6px 0}ul.n li{margin:4px 0}
-.rail{border-left:4px solid #666;padding:2px 0 2px 9px;margin:9px 0}
-.check{display:inline-block;background:#fff4d6;border:1px solid #c99700;border-radius:6px;font-size:11px;font-weight:400;color:#5c4300;padding:0 6px;margin:2px 0}
+.rail{border-left:4px solid var(--rail);padding:2px 0 2px 9px;margin:9px 0}
+.check{display:inline-block;background:var(--gap);border:1px solid var(--check-line);border-radius:6px;font-size:11px;font-weight:400;color:var(--check-ink);padding:0 6px;margin:2px 0}
 @media(min-width:900px){.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}main{padding:16px}}
 """
 
@@ -73,7 +94,11 @@ def rich(text: str) -> str:
 
 
 def img(i: Image, extra: str = "") -> str:
-    return f'<img src="{i.uri}" alt="{html.escape(i.alt)}"{extra}>'
+    """The picture's tag; with a dark variant, one that takes it in a dark theme."""
+    tag = f'<img src="{i.uri}" alt="{html.escape(i.alt)}"{extra}>'
+    if i.dark is None:
+        return tag
+    return f'<picture><source media="(prefers-color-scheme: dark)" srcset="{i.dark}">{tag}</picture>'
 
 
 def paragraph(text: str, style: Style) -> str:
@@ -129,17 +154,17 @@ def log_axis(r: CompareRow, colours: tuple[str, str]) -> str:
     first, last = r.decades
     x = lambda percent: f"{10 + 2.8 * percent:.1f}"
     step = math.ceil((last - first) / 6)                  # at most seven labels, so that none touch
-    out = ['<line x1="10" y1="24" x2="290" y2="24" stroke="#999"/>']
+    out = ['<line x1="10" y1="24" x2="290" y2="24"/>']
     for d in range(first, last + 1):
         at = x(100 * (d - first) / (last - first))
-        out.append(f'<line x1="{at}" y1="21" x2="{at}" y2="27" stroke="#999"/>')
+        out.append(f'<line x1="{at}" y1="21" x2="{at}" y2="27"/>')
         if not (d - first) % step:
             power = str(d).replace("-", "\u2212")
-            out.append(f'<text x="{at}" y="40" font-size="10" text-anchor="middle" fill="#555">10'
+            out.append(f'<text x="{at}" y="40" font-size="10" text-anchor="middle">10'
                        f'<tspan baseline-shift="super" font-size="7">{power}</tspan></text>')
     if r.target is not None:
         at = x(r.target.percent)
-        out.append(f'<line class="at" x1="{at}" y1="2" x2="{at}" y2="28" stroke="#1b1b1b" stroke-width="2"/>')
+        out.append(f'<line class="at" x1="{at}" y1="2" x2="{at}" y2="28" stroke-width="2"/>')
     drawn = [(bar, colour) for bar, colour in zip((r.ours, r.other), colours) if bar is not None]
     for (bar, colour), y in zip(drawn, (10, 17)):
         out.append(f'<circle cx="{x(bar.percent)}" cy="{y}" r="4" fill="{colour}"/>')

@@ -512,7 +512,7 @@ def built(repo: Path, *args: str) -> str:
 
 def test_the_page_is_the_shell_with_no_script_or_web_load(tmp_path):
     page = built(look(tmp_path))
-    assert page.startswith("<!doctype html>") and "color-scheme:light" in page
+    assert page.startswith("<!doctype html>") and "color-scheme:light dark" in page
     assert "<header><h1>Look</h1>" in page and "A <b>lead</b> line." in page
     assert "<h2>1. The aim</h2>" in page
     assert "<script" not in page and 'src="http' not in page and "@import" not in page
