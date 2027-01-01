@@ -16,11 +16,13 @@ Each message of each thread becomes one entry of report/feedback-<paper>.jsonl w
 (`before` the anchored text, "" if its text was deleted, `after` the message). Entries already in the log
 are not added again, so a rerun adds only new messages.
 
-The cookie: the value of the `overleaf_session2` cookie of a signed-in browser (Developer tools ->
-Application -> Cookies -> www.overleaf.com), in the file named by STUDYKIT_OVERLEAF_COOKIE, default
-~/.config/studykit/overleaf-cookie, readable only by its owner. It is a credential: never in a
-repository. It expires; an expired cookie, a changed address or an unexpected reply stops the read with
-an error that says which.
+The cookie: the value of the `overleaf_session2` cookie of a signed-in browser, in the file named by
+STUDYKIT_OVERLEAF_COOKIE, default ~/.config/studykit/overleaf-cookie, readable only by its owner. It is a
+credential: never in a repository. `python -m studykit overleaf-login` writes it after one sign-in in a
+private browser profile (ollogin.py); by hand it is under Developer tools -> Application -> Cookies ->
+www.overleaf.com. It expires: a read that finds it expired renews it once from that profile, saying so on
+stderr, and reads again (`reader`); if that fails, or on a changed address or an unexpected reply, the read
+stops with an error that says which.
 
 Pending suggestions: `pull` applies them to our copy, since the git copy holds them, and `push` already
 refuses to change a sentence another author wrote on Overleaf, so a pending suggestion cannot be lost or
@@ -46,26 +48,23 @@ from pathlib import Path
 from studykit import feedback
 import re
 
-from studykit import edits
+from studykit import edits, ollogin
+from studykit.ollogin import COOKIE_NAME, DEFAULT_COOKIE, SITE, cookie_file   # one home: ollogin.py
 from studykit.overleaf import PAPERS, ROOT, blob, git, remote
 
 PENDING = "report/pending-{paper}.md"
 
-SITE = "https://www.overleaf.com"
-COOKIE_NAME = "overleaf_session2"
-DEFAULT_COOKIE = Path.home() / ".config" / "studykit" / "overleaf-cookie"
 
-
-def cookie_file():
-    return Path(os.environ.get("STUDYKIT_OVERLEAF_COOKIE", DEFAULT_COOKIE)).expanduser()
+class Expired(SystemExit):
+    """The read was refused because the cookie has expired or is not signed in."""
 
 
 def cookie():
     """The Cookie header value; raises if the file is missing, empty or readable by others."""
     f = cookie_file()
     if not f.is_file():
-        raise SystemExit(f"no Overleaf cookie at {f}: put the value of the {COOKIE_NAME} cookie of a signed-in "
-                         f"browser there (chmod 600), or set STUDYKIT_OVERLEAF_COOKIE")
+        raise SystemExit(f"no Overleaf cookie at {f}: run {ollogin.COMMAND}, or put the value of the {COOKIE_NAME} "
+                         f"cookie of a signed-in browser there (chmod 600), or set STUDYKIT_OVERLEAF_COOKIE")
     if f.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise SystemExit(f"{f} is readable by others: chmod 600 {f}")
     v = f.read_text().strip()
@@ -91,16 +90,44 @@ def fetch(path, head, opener=urllib.request.urlopen, raw=False):
         with opener(req, timeout=30) as r:
             final, body = r.geturl(), r.read()
     except urllib.error.HTTPError as e:
-        hint = " (cookie expired or not signed in)" if e.code in (401, 403) else ""
-        raise SystemExit(f"Overleaf {path}: HTTP {e.code}{hint}")
+        if e.code in (401, 403):
+            raise Expired(f"Overleaf {path}: HTTP {e.code} (cookie expired or not signed in)")
+        raise SystemExit(f"Overleaf {path}: HTTP {e.code}")
     if "/login" in final:
-        raise SystemExit(f"Overleaf {path}: redirected to the sign-in page; the cookie has expired, replace it in {cookie_file()}")
+        raise Expired(f"Overleaf {path}: redirected to the sign-in page; the cookie has expired, replace it in {cookie_file()}")
     if raw:
         return body.decode("utf-8")
     try:
         return json.loads(body)
     except json.JSONDecodeError:
         raise SystemExit(f"Overleaf {path}: the reply is not JSON (the address may have changed)")
+
+
+def reader(opener=urllib.request.urlopen, renew=None):
+    """get(path, raw=False): `fetch` with the stored cookie. The first read that finds the cookie expired
+    renews it once from the sign-in profile (`overleaf-login --refresh`, named on stderr each time) and reads
+    again; a later expiry, a missing profile or a failed renewal raises the read's error with the command to run."""
+    renew = renew or ollogin.refresh
+    state = {"head": cookie(), "renewed": False}
+
+    def get(path, raw=False):
+        try:
+            return fetch(path, state["head"], opener, raw=raw)
+        except Expired as e:
+            if state["renewed"]:
+                raise
+            state["renewed"] = True
+            if not ollogin.profile_dir().is_dir():
+                raise Expired(f"{e}; run: {ollogin.COMMAND}")
+            print(f"studykit: the Overleaf cookie has expired ({path}); renewing it from the sign-in profile "
+                  f"(overleaf-login --refresh)", file=sys.stderr)
+            try:
+                renew()
+            except ollogin.LoginError as r:
+                raise Expired(f"{e}; the renewal failed ({r}); run: {ollogin.COMMAND}")
+            state["head"] = cookie()
+            return fetch(path, state["head"], opener, raw=raw)
+    return get
 
 
 def _name(u):
@@ -138,7 +165,7 @@ def entries(paper, threads, ranges):
 
 def write(paper, root=ROOT, get=None):
     """Append the project's new comments to the paper's feedback log; return how many."""
-    get = get or (lambda p, h=cookie(): fetch(p, h))
+    get = get or reader()
     pid = project_id(paper, root)
     found = entries(paper, get(f"/project/{pid}/threads"), get(f"/project/{pid}/ranges"))
     return feedback.append(root / feedback.FILE.format(paper=paper), found)
@@ -206,8 +233,7 @@ def pending_markdown(paper, items):
 def write_pending(paper, rem=None, root=ROOT, get=None):
     """Rewrite report/pending-<paper>.md from the live project; return how many sentences it lists."""
     rem = rem or remote(paper)
-    h = None if get else cookie()
-    get = get or (lambda p, raw=False: fetch(p, h, raw=raw))
+    get = get or reader()
     pid = project_id(paper, root)
     ranges, users = get(f"/project/{pid}/ranges"), get(f"/project/{pid}/changes/users")
     if not isinstance(ranges, list) or not isinstance(users, list):
