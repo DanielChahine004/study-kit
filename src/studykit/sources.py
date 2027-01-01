@@ -33,6 +33,8 @@ the paperstore viewer, a fact to its entry in the sources sheet.
 
     python -m studykit.sources            write both files
     python -m studykit.sources --check    and exit 1 on any problem
+    python -m studykit claims [paper]     count the claims by the state of their passage;
+                                          --submission exits 1 unless every one is verified
 
 The checks: every \fact is defined and every fact used; every \claim names an
 annotation in the paperstore, not disputed, whose paper is in the paper's
@@ -53,6 +55,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal, get_args
 
 from studykit import config as _config
 
@@ -409,6 +412,120 @@ def check(paper, fx=None, ann=...):
     return problems, notes
 
 
+# --- the state of each claim's passage ------------------------------------------------
+
+Status = Literal["unchecked", "verified", "disputed"]        # an annotation's, in the paperstore
+State = Literal["verified", "unchecked", "disputed", "no_pdf"]
+Found = State | Literal["missing"]      # missing: the claim names no annotation and entry of the store
+
+
+@dataclass(frozen=True)
+class Claim:
+    """One Key/id named by one \\claim."""
+    ref: str
+    at: str             # file:line
+    state: Found
+
+
+def claim_uses(paper) -> list[tuple[str, str]]:
+    """(Key/id, file:line) for every passage every \\claim of the writeup names."""
+    return [(ref, f"{u.file}:{u.line}") for u in uses(paper) if u.kind == "claim" for ref in claim_refs(u)]
+
+
+def claim_states(paper, ann=...) -> list[Claim] | None:
+    """Each claim with the state of its passage; None where there is no paperstore to say.
+    A disputed annotation stays disputed; else an entry with no PDF (`nopdf`, or no `file`) is no_pdf."""
+    from studykit import storerefs      # it imports this module
+    ann = annotations() if ann is ... else ann
+    bib = STORE / "references.bib"
+    if ann is None or not bib.exists():
+        return None
+    entries = {e.key: e.fields for e in storerefs.parse_bib(storerefs._read(bib), str(bib))}
+    out = []
+    for ref, at in claim_uses(paper):
+        entry, a = entries.get(ref.split("/")[0]), ann.get(ref)
+        status = None if a is None else a.get("status", "unchecked")
+        if a is not None and status not in get_args(Status):
+            sys.exit(f"{at}: {ref}: the annotation's status is {status!r}, not one of {', '.join(get_args(Status))}")
+        state: Found
+        if entry is None:
+            state = "missing"
+        elif status == "disputed":
+            state = "disputed"
+        elif "nopdf" in entry or not entry.get("file"):
+            state = "no_pdf"
+        else:
+            state = "missing" if status is None else status
+        out.append(Claim(ref, at, state))
+    return out
+
+
+def claim_count(paper, claims: list[Claim] | None) -> str:
+    """The one line that counts a writeup's claims; without a paperstore it says the states are not known."""
+    if claims is None:
+        return (f"{paper}: claims: {len(claim_uses(paper))}, states not known: no paper store at {STORE} "
+                "(set PAPERSTORE)")
+    n = {s: sum(c.state == s for c in claims) for s in (*get_args(State), "missing")}
+    line = (f"{paper}: claims: {len(claims)}, verified {n['verified']}, unchecked {n['unchecked']}, "
+            f"disputed {n['disputed']}, no PDF {n['no_pdf']}")
+    if n["missing"]:
+        line += f", not in the store {n['missing']}"
+    return line + f" ({len({c.ref for c in claims})} distinct passages)"
+
+
+def uncounted_claims(paper) -> list[str]:
+    """Files the writeup reads that hold a \\claim but are not among those claims are counted from."""
+    from studykit import storerefs
+    counted = {f.resolve() for f in files(paper)}
+    return [f.relative_to(ROOT.resolve()).as_posix() for f, (text, _) in storerefs.sources_of(paper).items()
+            if f not in counted and f.suffix == ".tex"
+            and any(m.group(1) == "claim" for line in text.splitlines() for m in COMMAND.finditer(strip_comments(line)))]
+
+
+def submission_problems(paper, claims: list[Claim] | None) -> list[str]:
+    """Why the writeup may not be submitted yet: one line per passage not verified."""
+    if claims is None:
+        return [f"{paper}: no claim can be shown to be verified: no paper store at {STORE} (set PAPERSTORE)"]
+    bad: dict[tuple[str, Found], list[str]] = {}
+    for c in claims:
+        if c.state != "verified":
+            bad.setdefault((c.ref, c.state), []).append(c.at)
+    out = []
+    for (ref, state), places in bad.items():
+        key, _, note = ref.partition("/")
+        fix = {"unchecked": f"read the passage, then: paperstore set {key} {note} --status verified",
+               "disputed": "correct the passage or the sentence",
+               "no_pdf": "the store has no PDF of this work: add it, then check the passage",
+               "missing": "name a passage the store holds"}[state]
+        words = {"no_pdf": "no PDF", "missing": "not in the store"}.get(state, state)
+        out.append(f"{ref} {words} ({', '.join(places)}): {fix}")
+    out += [f"{f}: holds a \\claim that is not counted: move it into main.tex, sections/ or chapters/"
+            for f in uncounted_claims(paper)]
+    return out
+
+
+def claims_main(argv: list[str]) -> int:
+    """`python -m studykit claims [paper] [--submission]`."""
+    flags = [a for a in argv if a.startswith("-")]
+    names = [a for a in argv if not a.startswith("-")]
+    if set(flags) - {"--submission"} or len(names) > 1 or set(names) - set(PAPERS):
+        sys.exit(f"studykit claims: cannot take {' '.join(argv)}; usage: claims [paper] [--submission], "
+                 f"paper one of {', '.join(PAPERS)}")
+    if not (names or PAPERS):
+        sys.exit("studykit claims: kit.toml lists no paper here")
+    failed = False
+    for paper in names or PAPERS:
+        claims = claim_states(paper)
+        print(claim_count(paper, claims))
+        if "--submission" in flags:
+            problems = submission_problems(paper, claims)
+            for p in problems:
+                print(f"  {p}")
+            print(f"{paper}: submission {'refused' if problems else 'passes: every claim is verified'}")
+            failed |= bool(problems)
+    return int(failed)
+
+
 # --- writing ------------------------------------------------------------------------
 
 def slug(name):
@@ -522,7 +639,7 @@ def render_sheet(paper, fx, us, ann):
          "(at the commit that last changed each), and the sentences that state a number with no source. "
          "The draft PDF links each claim and fact here.*", ""]
     claims = [u for u in us if u.kind == "claim"]
-    L += ["## Claims", ""]
+    L += ["## Claims", "", claim_count(paper, claim_states(paper, ann)), ""]
     if not claims:
         L += ["None yet.", ""]
     for u in claims:
@@ -591,6 +708,7 @@ def render_json(paper, fx, us):
         if u.kind == "fact":
             where.setdefault(u.arg, []).append(f"{u.file}:{u.line}")
     problems, _ = check(paper, fx, ann=None)
+    states = claim_states(paper)
     return json.dumps({
         "paper": paper,
         "title": title(paper),
@@ -600,6 +718,8 @@ def render_json(paper, fx, us):
                          "used": where.get(name, [])} for name, f in sorted(fx.items())},
         "claims": [{"file": u.file, "line": u.line, "star": u.star, "sentence": u.sentence, "refs": claim_refs(u),
                     "said": numbers(expand(u.sentence, fx))} for u in us if u.kind == "claim"],
+        # from the paper store: null where there is none (not known, never "none unverified")
+        "claim_states": None if states is None else dict(sorted((c.ref, c.state) for c in states)),
         "unsourced": [{"file": f, "line": line, "sentence": s} for f, line, s in split_unsourced(paper)[0]],
         "given": [{"file": f, "line": line, "sentence": s} for f, line, s in split_unsourced(paper)[1]],
         "given_file": f"report/given-{paper}.txt",
@@ -622,6 +742,7 @@ def main(argv):
     paper = next((a for a in argv if not a.startswith("-")), next(iter(PAPERS), "paper"))
     fx = write(paper)
     print(f"wrote {_config.paper_dir(paper, _CFG)}/sources.tex and report/sources-{paper}.md, .json: {len(fx)} facts")
+    print(claim_count(paper, claim_states(paper)))
     problems, notes = check(paper, fx)
     for n in notes:
         print("note:", n)

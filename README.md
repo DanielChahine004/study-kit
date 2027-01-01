@@ -20,7 +20,9 @@ repositories and the thesis hold the same rules and checks:
   rules; see "Figure look");
 - **sources** (`studykit.sources`): every `\fact` from a facts function, every
   `\claim` against the paperstore's annotations; `sources.tex` and the list `report/sources-<paper>.json`
-  are current;
+  are current. `python -m studykit claims [paper]` counts the claims by the
+  state of their passage (verified, unchecked, disputed, no PDF), as every test run and source list does;
+  run it with `--submission` before submitting, which exits 1 until every claim is verified;
 - **Overleaf sync** (`studykit.overleaf`): the paper goes to Overleaf without
   its markup and comes back with it. Overleaf gets the paper alone: no comments (they stay in the repository
   and return on `pull`), no generator headers, and a history that reads "Update the manuscript";

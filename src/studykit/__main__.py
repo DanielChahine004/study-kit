@@ -22,6 +22,8 @@ python -m studykit references [--fetch|--refresh]   references.bib from report/r
 python -m studykit references --entry Key...   the store's entries, ready to paste into a hand-written .bib
 python -m studykit references --from-store [--replace] | --adopt   the same from the paper store, for a repository with
                               [references] source = "store"; --adopt moves its keys to the store's (see storerefs.py)
+python -m studykit claims [paper] [--submission]   count the claims by the state of the passage each rests on (verified,
+                              unchecked, disputed, no PDF); --submission exits 1 and names each one not verified
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
 python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
 python -m studykit feedback [paper]   append others' Overleaf edits to report/feedback-<paper>.jsonl; `feedback comments` reads comments from Overleaf, `feedback add` logs one by hand (see feedback.py)
@@ -199,6 +201,7 @@ if __name__ == "__main__":
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
      "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),
      "edits": lambda: sys.exit(edits.main(sys.argv[2:])),
+     "claims": lambda: sys.exit(__import__("studykit.sources", fromlist=["claims_main"]).claims_main(sys.argv[2:])),
      "hooks": lambda: sys.exit(__import__("studykit.prepush", fromlist=["main"]).main(sys.argv[2:] or ["status"]))}
     if cmd not in commands:
         sys.exit(f"studykit: unknown command {cmd!r}; one of {', '.join(sorted(commands))} (`python -m studykit --help` describes them)")
