@@ -77,8 +77,9 @@ section names its source files, and the page ends by naming plan/overview.source
 In any text, `**bold**`, `*italic*`, and lines all starting "- " make a list. `value` and `values` name
 [values] entries; a bar's length is its number over `top` (an entry name or a list of names, their maximum
 taken; without it the largest item). `format` prints a bar's number; without it the entry's text is used.
-A picture is a whole PNG, or an SVG holding only drawing elements, "#..." links and embedded PNG or JPEG images
-(no script, event attribute, foreignObject or remote url()), of at most 2,000,000 bytes, inside the project, tracked by git, or made by the tracked script `produced_by`
+A picture is a whole PNG, a whole AVIF (still or animated), or an SVG holding only drawing elements, "#..." links and
+embedded PNG, JPEG or AVIF images (no script, event attribute, foreignObject or remote url()), of at most 2,000,000
+bytes, inside the project, tracked by git, or made by the tracked script `produced_by`
 (.py, .sh, .R, .jl, .ipynb or executable). Empty texts, tables, flows and folds are refused.
 A section's values_hash covers its table in overview.toml (the two hashes aside), each value it shows, as
 shown, and the bytes of its pictures.
@@ -119,7 +120,7 @@ DATE" line with any "(uncommitted changes)", the source file lines, "target", "n
 badges). `check` and `build` print the total and each section's count.
 
 A picture may instead say `draw = "scripts/fig.py"` and `data = ["results/a.json"]`, with `format = "png"` (the
-default) or "svg": `build` and `confirm` run that tracked script, with the running Python and without a shell, as
+default), "svg" or "avif": `build` and `confirm` run that tracked script, with the running Python and without a shell, as
 `python SCRIPT OUT` in the project folder, OUT being a file in a temporary folder that is removed afterwards. A
 non-zero exit, no output or more than 120 s fails the build. So does a script that changes a file `git status` lists (named in the\nrefusal and not restored) or leaves anything but a plain file at OUT. Every process it started is killed.
 Pictures that also give `name = "tiles"` (letters, digits, "-", "_", not first a "-" or "_") and share a `draw`
@@ -261,7 +262,7 @@ POWER = re.compile("(?:(?P<mantissa>[+\\-\u2212]?\\d+(?:\\.\\d+)?)\\s*\u00d7\\s*
 CITED = re.compile("\x02([^\x04]*)\x04([^\x03]*)\x03")          # a cited value in a filled text, with its citation
 SVG_DATA = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]*")
 MADE_LINK = re.compile(r"\]\(/blob/[^)]*\)")                      # a fact's link where the repository has no remote
-PAYLOAD = re.compile(r'src="data:image/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]*"')
+PAYLOAD = re.compile(r'src="data:image/(?:png|avif|svg\+xml);base64,[A-Za-z0-9+/=]*"')
 
 
 class OverviewError(Exception):
@@ -919,7 +920,7 @@ class Drawings:
             pending[:0] = item.get("body", []) if isinstance(item.get("body"), list) else []
             rel, name, form = item.get("draw"), item.get("name"), item.get("format", "png")
             if not (item.get("type") == "picture" and isinstance(rel, str) and isinstance(name, str)
-                    and PICTURE_NAME.fullmatch(name) and form in ("png", "svg")):
+                    and PICTURE_NAME.fullmatch(name) and form in ("png", "svg", "avif")):
                 continue
             self.uses[rel, name] = self.uses.get((rel, name), 0) + 1
             self.forms.setdefault(rel, {})[name] = form
@@ -1011,6 +1012,39 @@ def png_fault(raw: bytes) -> str | None:
     return "bytes after IEND" if at != len(raw) else None
 
 
+def avif_problem(data: bytes) -> str | None:
+    """Why these bytes are not a whole AVIF file (an `ftyp` box with the avif or avis brand, then top-level boxes
+    that tile the file to its last byte, one of them `meta`); None where they are. Box contents are not decoded."""
+    if data[4:8] != b"ftyp":
+        return "does not start with an ftyp box"
+    at, kinds = 0, []
+    while at < len(data):
+        if len(data) - at < 8:
+            return f"{len(data) - at} bytes after the last box"
+        size, kind, header = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8], 8
+        name = repr(kind.decode("latin-1"))
+        if size == 1:
+            if len(data) - at < 16:
+                return f"box {name} is cut short in its 64-bit size"
+            size, header = int.from_bytes(data[at + 8:at + 16], "big"), 16
+        elif size == 0:
+            size = len(data) - at
+        if size < header:
+            return f"box {name} gives a size of {size}, smaller than its header"
+        if size > len(data) - at:
+            return f"box {name} runs past the end of the file (cut short, or bytes after the last box)"
+        if not kinds:
+            if size < header + 8:
+                return "ftyp box too short for a brand and version"
+            body = data[header:size]                     # major brand, minor version, compatible brands
+            brands = [body[:4], *(body[i:i + 4] for i in range(8, len(body), 4))]
+            if b"avif" not in brands and b"avis" not in brands:
+                return "ftyp holds no avif or avis brand"
+        kinds.append(kind)
+        at += size
+    return None if b"meta" in kinds else "no meta box"
+
+
 SVG_NS, XLINK = "http://www.w3.org/2000/svg", "{http://www.w3.org/1999/xlink}"
 SVG_ELEMENTS = frozenset(
     "svg g defs path use image style metadata title desc clipPath mask pattern linearGradient radialGradient stop "
@@ -1030,7 +1064,7 @@ SVG_ATTRIBUTES = frozenset(
 ) | {"{http://www.w3.org/XML/1998/namespace}space", "{http://www.w3.org/XML/1998/namespace}lang"}
 METADATA_NS = ("http://www.w3.org/1999/02/22-rdf-syntax-ns#", "http://purl.org/dc/elements/1.1/",
                "http://creativecommons.org/ns#")
-DATA_IMAGE = re.compile(r"data:image/(png|jpeg);base64,[A-Za-z0-9+/=\s]*")
+DATA_IMAGE = re.compile(r"data:image/(png|jpeg|avif);base64,[A-Za-z0-9+/=\s]*")
 
 
 def remote_css(text: str, sheet: bool) -> bool:
@@ -1042,7 +1076,7 @@ def remote_css(text: str, sheet: bool) -> bool:
 
 def svg_fault(root: ET.Element) -> str | None:
     """The first thing in a parsed SVG that the page does not take: only drawing elements and attributes, links
-    inside the picture ("#...") and embedded PNG or JPEG images; no script, event, foreignObject or remote url()."""
+    inside the picture ("#...") and embedded PNG, JPEG or AVIF images; no script, event, foreignObject or remote url()."""
     def walk(element: ET.Element, inside_metadata: bool) -> str | None:
         space, _, name = element.tag.rpartition("}")
         space = space.lstrip("{")
@@ -1215,7 +1249,7 @@ class Reader:
         return alt
 
     def embed(self, raw: bytes, suffix: str, what: str) -> tuple[DataUri, int]:
-        """A whole PNG, or an SVG with nothing active or remote, as a data URI with the words drawn as text in
+        """A whole PNG or AVIF, or an SVG with nothing active or remote, as a data URI with the words drawn as text in
         it; an SVG's text is searched for forbidden patterns."""
         if len(raw) > PICTURE_BYTES:
             raise OverviewError(f"picture {what} is {len(raw):,} bytes, more than {PICTURE_BYTES:,}")
@@ -1224,6 +1258,10 @@ class Reader:
             if fault := png_fault(raw):
                 raise OverviewError(f"picture {what} is not a PNG or SVG file that is whole: {fault}")
             mime = "image/png"
+        elif suffix == ".avif":
+            if fault := avif_problem(raw):
+                raise OverviewError(f"picture {what} is not a whole AVIF file: {fault}")
+            mime = "image/avif"
         elif suffix == ".svg" and b"<svg" in raw:
             mime = "image/svg+xml"
             try:
@@ -1244,14 +1282,14 @@ class Reader:
                 raise OverviewError(*bad)
             words = svg_words(root)
         else:
-            raise OverviewError(f"picture {what} is not a PNG or SVG file")
+            raise OverviewError(f"picture {what} is not a PNG, SVG or AVIF file")
         return DataUri(f"data:{mime};base64,{base64.b64encode(raw).decode()}"), words
 
     def drawn(self, data: dict) -> Image:
         """The picture a tracked script of the project draws from tracked data files; run only when drawing."""
         rel, form, sources, name = data["draw"], data.get("format", "png"), data["data"], data.get("name")
-        if form not in ("png", "svg"):
-            raise OverviewError(f"format {form!r} is not png or svg")
+        if form not in ("png", "svg", "avif"):
+            raise OverviewError(f"format {form!r} is not png, svg or avif")
         script = project_file(self.root, rel, "drawing script")
         if script.suffix != ".py":
             raise OverviewError(f"drawing script {rel} is not a .py file")

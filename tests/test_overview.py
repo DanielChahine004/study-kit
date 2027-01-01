@@ -1659,7 +1659,7 @@ def test_draw_an_uncommitted_script_or_data_file_is_said(tmp_path, changed):
 @pytest.mark.parametrize("script, said", [
     ('import sys\nsys.exit("no such column")\n', "no such column"),
     ('pass\n', "wrote no picture"),
-    ('import sys\nopen(sys.argv[1], "w").write("plain words")\n', "not a PNG or SVG"),
+    ('import sys\nopen(sys.argv[1], "w").write("plain words")\n', "not a PNG, SVG or AVIF"),
     ('import sys\nopen(sys.argv[1], "w").write("<svg><text>/srv/data/x</text></svg>")\n', "forbidden")])
 def test_draw_a_failing_script_fails_the_build(tmp_path, script, said):
     r = run(drawing(tmp_path, script), "build")
@@ -1681,7 +1681,7 @@ def test_draw_a_script_that_hangs_is_stopped(tmp_path, monkeypatch):
     ('data = ["results/d.json"]', 'data = ["results/new.json"]', "not tracked"),
     ('data = ["results/d.json"]', 'data = []', "'data'"),
     ('data = ["results/d.json"]\n', '', "'data'"),
-    ('format = "svg"', 'format = "pdf"', "png or svg"),
+    ('format = "svg"', 'format = "pdf"', "png, svg or avif"),
     ('draw = "scripts/fig.py"', 'file = "f.svg"\ndraw = "scripts/fig.py"', "either 'file' or 'draw'")])
 def test_draw_check_validates_without_running(tmp_path, old, new, said):
     repo = drawing(tmp_path, element=sub(old, new, DRAWN), **{"f.svg": "<svg/>"})
@@ -2596,3 +2596,81 @@ def test_a_drawing_script_may_not_change_the_nested_repository(tmp_path):
                     'data = ["plan/b.json"]\ncaption = "c"\nalt = "a"\n')
     r = run(repo, "build")
     assert r.returncode == 1 and "changed files of the repository" in r.stderr and "plan/b.json" in r.stderr, r.stderr
+
+
+# --- AVIF pictures ---------------------------------------------------------------------------------
+
+def box(kind: bytes, data: bytes = b"") -> bytes:
+    """An ISO base media box with a 32-bit size."""
+    return (8 + len(data)).to_bytes(4, "big") + kind + data
+
+
+def ftyp(major: bytes, *compatible: bytes) -> bytes:
+    return box(b"ftyp", major + bytes(4) + b"".join(compatible))
+
+
+META, MDAT = box(b"meta", bytes(4)), box(b"mdat", b"pixels")
+AVIF = ftyp(b"avif", b"mif1") + META + MDAT
+AVIF_PICTURE = PICTURE.replace("a.png", "c.avif")
+
+
+def wide(kind: bytes, data: bytes, size: int | None = None) -> bytes:
+    """A box whose size is the 64-bit field after its type."""
+    return (1).to_bytes(4, "big") + kind + (16 + len(data) if size is None else size).to_bytes(8, "big") + data
+
+
+@pytest.mark.parametrize("raw", [
+    AVIF,
+    ftyp(b"avis") + META + MDAT,
+    ftyp(b"mif1", b"miaf", b"avif") + META + MDAT,
+    ftyp(b"avif") + META + wide(b"mdat", b"pixels"),
+    ftyp(b"avif") + META + bytes(4) + b"mdat" + b"to the end"], ids=["avif", "avis", "compatible", "wide", "to-end"])
+def test_a_whole_avif_is_embedded(tmp_path, raw):
+    page = built(look(tmp_path, AVIF_PICTURE, files={"figures/c.avif": raw}))
+    assert 'src="data:image/avif;base64,' + base64.b64encode(raw).decode() + '"' in page
+
+
+@pytest.mark.parametrize("raw, said", [
+    (ftyp(b"heic", b"mif1") + META + MDAT, "no avif or avis brand"),
+    (AVIF[:-1], "box 'mdat' runs past the end"),
+    (AVIF + b"junk", "4 bytes after the last box"),
+    (AVIF + b"trailing garbage", "runs past the end"),
+    (PNG, "does not start with an ftyp box"),
+    (ftyp(b"avif") + MDAT, "no meta box"),
+    (AVIF + (4).to_bytes(4, "big") + b"free", "smaller than its header"),
+    (AVIF + wide(b"free", b"", 8), "smaller than its header"),
+    (AVIF + (1).to_bytes(4, "big") + b"free", "cut short in its 64-bit size"),
+    (box(b"ftyp", b"avif") + META, "ftyp box too short")],
+    ids=["brand", "truncated", "tail", "garbage", "png", "no-meta", "small", "small-wide", "cut-wide", "short-ftyp"])
+def test_a_broken_avif_is_refused_with_its_cause(tmp_path, raw, said):
+    (line,) = refused(look(tmp_path, AVIF_PICTURE, files={"figures/c.avif": raw}))
+    assert "figures/c.avif is not a whole AVIF file" in line and said in line
+
+
+def test_an_avif_inside_an_svg_is_accepted_like_a_png(tmp_path):
+    inner = "data:image/avif;base64," + base64.b64encode(AVIF).decode()
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg"><image href="{inner}"/></svg>'.encode()
+    assert "data:image/svg+xml" in built(look(tmp_path, sub("a.png", "b.svg", PICTURE), files={"figures/b.svg": svg}))
+
+
+def test_draw_makes_an_avif(tmp_path):
+    script = f"import sys\nfrom pathlib import Path\nPath(sys.argv[1]).write_bytes({AVIF!r})\n"
+    page = built(drawing(tmp_path, script, sub('format = "svg"', 'format = "avif"', DRAWN)))
+    assert "data:image/avif;base64," + base64.b64encode(AVIF).decode() in page
+
+
+def test_bytecode_written_while_a_fact_runs_is_no_source(tmp_path):
+    """A fresh checkout: the fact's first import writes __pycache__/helper.cpython-*.pyc.N."""
+    facts = FACTS.replace("def numbers():\n", "def numbers():\n    import helper\n    Path(__file__).with_name('used.txt').read_text()\n")
+    facts = "from pathlib import Path\n" + facts
+    repo = project(tmp_path, PAPER_TOML, files={"kit.toml": KIT, "facts_mod.py": facts, "helper.py": "X = 1\n",
+                                                "used.txt": "x\n", ".gitignore": "__pycache__/\n"})
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+    r = subprocess.run([sys.executable, "-m", "studykit", "overview", "build"], cwd=repo, capture_output=True, text=True,
+                       env={**env, "PYTHONPATH": SRC})
+    assert r.returncode == 0, r.stderr
+    assert list(repo.glob("__pycache__/helper.*.pyc")), "the import wrote no bytecode, so nothing was tried"
+    page = (repo / "plan/overview.html").read_text()
+    sources = (repo / "plan/overview.sources.md").read_text()
+    assert "used.txt" in page
+    assert ".pyc" not in page and "__pycache__" not in sources

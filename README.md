@@ -58,7 +58,7 @@ repositories and the thesis hold the same rules and checks:
   no build: run the tests after it;
 - **project overview** (`studykit.overview`): `python -m studykit overview check|build` makes
   `plan/overview.html` from `plan/overview.toml` (`overview example` prints a starter): one script-free file with open sections on top and folds
-  below, made of text, bar charts, tables, pictures (also drawn at build time by a tracked script), comparisons,
+  below, made of text, bar charts, tables, pictures (PNG, SVG or AVIF, still or animated; also drawn at build time by a tracked script), comparisons,
   colour maps, folds and step flows. Every number is a placeholder for a
   fact, a row of a git-tracked result file or a cited value; it refuses typed numbers (names such as `3D` are
   listed under `terms`), unexplained Objective measures and absolute paths, prints which block claims each
