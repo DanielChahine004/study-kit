@@ -83,6 +83,10 @@ A picture is a whole PNG, or an SVG holding only drawing elements, "#..." links 
 A section's values_hash covers its table in overview.toml (the two hashes aside), each value it shows, as
 shown, and the bytes of its pictures.
 
+The page follows the viewer's light or dark theme. A picture NAME.EXT with a sibling NAME.dark.EXT (same folder and
+extension) shows that sibling in a dark theme; the sibling passes the same checks. Any other picture is shown
+unchanged on a light panel. A drawing script gives a dark variant by also writing OUT's sibling NAME.dark.EXT.
+
 A term is a name of one of these forms: 1D to 4D, optionally with -LETTERS (4D-CT); a capital letter, letters,
 an optional hyphen and one to four digits (C-12, Geant4, F-18); or a formula of capitalised symbols with
 counts and at least one digit (H2O, CO2). The forms cannot tell a name from "Error-21", so `check` and `build`
@@ -261,7 +265,7 @@ POWER = re.compile("(?:(?P<mantissa>[+\\-\u2212]?\\d+(?:\\.\\d+)?)\\s*\u00d7\\s*
 CITED = re.compile("\x02([^\x04]*)\x04([^\x03]*)\x03")          # a cited value in a filled text, with its citation
 SVG_DATA = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]*")
 MADE_LINK = re.compile(r"\]\(/blob/[^)]*\)")                      # a fact's link where the repository has no remote
-PAYLOAD = re.compile(r'src="data:image/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]*"')
+PAYLOAD = re.compile(r'src(?:set)?="data:image/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]*"')
 
 
 class OverviewError(Exception):
@@ -297,6 +301,7 @@ class Image:
     alt: str
     label: str
     words: int = 0                   # in the <text> elements of an SVG
+    dark: DataUri | None = None      # shown instead in a dark theme
 
 
 @dataclass(frozen=True)
@@ -902,6 +907,13 @@ def changes(root: Path) -> dict[str, str]:
     return state
 
 
+@dataclass(frozen=True)
+class Drawing:
+    """What a drawing script wrote for one picture."""
+    light: bytes
+    dark: bytes | None
+
+
 class Drawings:
     """The page's named drawn pictures: those of one script are drawn by one call, when the first is asked for."""
 
@@ -910,7 +922,7 @@ class Drawings:
         self.uses: dict[tuple[str, str], int] = {}             # (script, name): pictures that give it
         self.forms: dict[str, dict[str, str]] = {}             # script: name: format
         self.data: dict[tuple[str, bool], list[RelPath]] = {}   # (script, True): every file its one call reads
-        self.done: dict[str, dict[str, bytes] | OverviewError] = {}
+        self.done: dict[str, dict[str, Drawing] | OverviewError] = {}
         pending = list(sections)
         while pending:
             item = pending.pop(0)
@@ -926,7 +938,7 @@ class Drawings:
             sources = item.get("data") if isinstance(item.get("data"), list) else []
             self.data.setdefault((rel, True), []).extend(RelPath(s) for s in sources if isinstance(s, str))
 
-    def named(self, rel: str, name: str) -> bytes:
+    def named(self, rel: str, name: str) -> Drawing:
         if rel not in self.done:
             try:
                 self.done[rel] = run_named(self.root, rel, self.forms[rel])
@@ -937,19 +949,24 @@ class Drawings:
         return found[name]
 
 
-def run_drawing(root: Path, rel: str, form: str) -> bytes:
+def dark_sibling(path: Path) -> Path:
+    """Where the dark-theme variant of a picture is: NAME.dark.EXT next to NAME.EXT."""
+    return path.with_name(f"{path.stem}.dark{path.suffix}")
+
+
+def run_drawing(root: Path, rel: str, form: str) -> Drawing:
     """What `python SCRIPT OUT`, run in the project, writes to OUT."""
     return run_script(root, rel, {"": f"picture.{form}"}, lambda outs: [str(outs[""])])[""]
 
 
-def run_named(root: Path, rel: str, forms: dict[str, str]) -> dict[str, bytes]:
+def run_named(root: Path, rel: str, forms: dict[str, str]) -> dict[str, Drawing]:
     """What `python SCRIPT --pictures NAME=OUT ...` writes to each OUT."""
     return run_script(root, rel, {n: f"{n}.{form}" for n, form in forms.items()},
                       lambda outs: ["--pictures", *(f"{n}={out}" for n, out in outs.items())])
 
 
 def run_script(root: Path, rel: str, files: dict[str, str],
-               arguments: Callable[[dict[str, Path]], list[str]]) -> dict[str, bytes]:
+               arguments: Callable[[dict[str, Path]], list[str]]) -> dict[str, Drawing]:
     """One run of a drawing script in the project, its output files in a folder made and removed here."""
     if os.name != "posix":
         raise OverviewError("drawing scripts need a POSIX system, to stop every process one starts")
@@ -978,14 +995,18 @@ def run_script(root: Path, rel: str, files: dict[str, str],
             errors.seek(0)
             tail = " | ".join(errors.read().decode(errors="replace").strip().splitlines()[-5:])
             raise OverviewError(f"drawing script {rel} failed with exit {script.returncode}: {tail}")
-        found = {}
-        for name, out in outs.items():
-            which = f" for {name}" if name else ""
+        def read(out: Path, which: str) -> bytes:
             if out.is_symlink() or (out.exists() and not out.is_file()) or out.resolve().parent != Path(folder).resolve():
                 raise OverviewError(f"drawing script {rel}: what it left at the output path{which} is not a plain file there")
             if not out.exists() or not out.stat().st_size:
                 raise OverviewError(f"drawing script {rel} wrote no picture to the path it was given{which}")
-            found[name] = out.read_bytes()
+            return out.read_bytes()
+
+        found = {}
+        for name, out in outs.items():
+            which = f" for {name}" if name else ""
+            light, dark = read(out, which), dark_sibling(out)
+            found[name] = Drawing(light, read(dark, f"{which} (dark)") if dark.exists() or dark.is_symlink() else None)
         return found
 
 
@@ -1200,13 +1221,23 @@ class Reader:
             script = project_file(self.root, maker, "script").resolve()
             if script.suffix not in SCRIPTS and not script.stat().st_mode & 0o111:
                 raise OverviewError(f"produced_by {maker} is not a script ({', '.join(SCRIPTS)} or executable)")
+        uri, inside = self.picture_file(path, rel, maker)
+        dark = None
+        if (sibling := dark_sibling(path)).exists() or sibling.is_symlink():
+            dark_rel = dark_sibling(Path(rel)).as_posix()
+            path = project_file(self.root, dark_rel, "picture", tracked=maker is None)
+            dark, dark_inside = self.picture_file(path, dark_rel, maker)
+            inside = max(inside, dark_inside)        # one of the two shows: the cap holds in both themes
+        return Image(uri, self.alt(data, rel), label, inside, dark)
+
+    def picture_file(self, path: Path, rel: str, maker: str | None) -> tuple[DataUri, int]:
+        """One picture file, checked, embedded and recorded as shown."""
         raw = path.read_bytes()
         uri, inside = self.embed(raw, path.suffix.lower(), rel)
-        alt = self.alt(data, rel)
         self.cited.add((f"file {rel}", hashlib.sha256(raw).hexdigest()[:16]))
         self.shown_files.append(RelPath(rel))
         self.pictures.append(f"picture `{rel}`" + (f", produced by `{maker}`" if maker else ""))
-        return Image(uri, alt, label, inside)
+        return uri, inside
 
     def alt(self, data: dict, what: str) -> str:
         alt = bare(self.prose(data["alt"], "alt"))
@@ -1272,10 +1303,16 @@ class Reader:
         if not self.draw:
             self.undrawn = True
             return Image(DataUri(""), alt, "")
-        raw = run_drawing(self.root, rel, form) if name is None else self.drawings.named(rel, name)
-        uri, inside = self.embed(raw, f".{form}", f"drawn by {rel}")
-        self.cited.add((f"drawn by {rel}" + (f" ({name})" if name else ""), hashlib.sha256(raw).hexdigest()[:16]))
-        return Image(uri, alt, "", inside)
+        made = run_drawing(self.root, rel, form) if name is None else self.drawings.named(rel, name)
+        key = f"drawn by {rel}" + (f" ({name})" if name else "")
+        uri, inside = self.embed(made.light, f".{form}", f"drawn by {rel}")
+        self.cited.add((key, hashlib.sha256(made.light).hexdigest()[:16]))
+        dark = None
+        if made.dark is not None:
+            dark, dark_inside = self.embed(made.dark, f".{form}", f"drawn by {rel} (dark)")
+            inside = max(inside, dark_inside)
+            self.cited.add((f"{key} dark", hashlib.sha256(made.dark).hexdigest()[:16]))
+        return Image(uri, alt, "", inside, dark)
 
     # --- bars
 
