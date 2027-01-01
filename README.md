@@ -294,7 +294,7 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 ## Next release
 
 - The `overview` page follows the viewer's light or dark theme. What a project's figure script should do: for a
-  picture `NAME.svg` or `NAME.png`, also write `NAME.dark.svg` or `.png` beside it (for a `draw` script: `OUT`'s
+  picture `NAME.svg` or `NAME.png`, also write `NAME.dark.svg` or `.png` beside it, at the same size (for a `draw` script: `OUT`'s
   sibling, `out.with_name(out.stem + ".dark" + out.suffix)`), and commit it unless `produced_by` makes it. A
   picture with no such sibling is shown unchanged on a light panel, so its ink must read on light. A figure with a
   transparent background and ink that reads on both themes goes without the panel when written under both names.
