@@ -188,16 +188,18 @@ def test_source_list_is_current(paper):
     """report/sources-<paper>.json is what studykit.sources would write for the present paper.
 
     Not compared: every "commit" field (a new commit alone must not make the list stale), and
-    "aliases", which only a paper store can give: the stored ones are used to render the other
-    fields, so the result is the same with and without a store. The .md written beside the list is
-    not compared either (its commit links are inline)."""
+    "aliases" and "claim_states", which only a paper store can give: the stored aliases are used to
+    render the other fields, so the result is the same with and without a store (a passage verified
+    there changes no file of the writeup). The .md written beside the list is not compared either
+    (its commit links are inline)."""
     name = f"report/sources-{paper}.json"
     if not (ROOT / name).exists():
         pytest.skip(f"no {name} yet")
     stored = json.loads((ROOT / name).read_text(encoding="utf-8"))
     now = _present_list(paper, stored.get("aliases", {}))
-    stored.pop("aliases", None)
-    now.pop("aliases")
+    for key in ("aliases", "claim_states"):
+        stored.pop(key, None)       # a list written before the key was recorded
+        now.pop(key)
     key = _first_difference(_without_commits(stored), _without_commits(now))
     assert key is None, f"{name} is stale: run step3_outputs/sources.py {paper} (first difference: {key})"
 

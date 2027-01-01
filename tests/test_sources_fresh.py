@@ -163,3 +163,19 @@ def test_compiling_an_import_is_not_reading_a_source(repo: Path, monkeypatch: py
     refresh(repo)
     reads = json.loads((repo / LIST).read_text())["facts"]["edge"]["reads"]
     assert [r["path"] for r in reads] == ["results/a.csv"]
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_claim_states_do_not_make_the_list_stale(repo: Path, written: bool) -> None:
+    """Only a paper store says whether a passage is verified, and verifying one changes no file of the writeup."""
+    store = repo.parent / "store"
+    note = {"id": "a1", "status": "unchecked", "text": "glow"}
+    write(store, {"references.bib": BIB,
+                  "annotations/quell2001glow.json": json.dumps({"paper": "quell2001glow", "annotations": [note]})})
+    edit(repo, "paper/main.tex", "seen before", r"seen before\claim{quell2001glow/a1}")
+    refresh(repo, store=store if written else False)
+    assert "1 passed" in ok(check(repo, store=store))
+    (store / "annotations/quell2001glow.json").write_text(
+        json.dumps({"paper": "quell2001glow", "annotations": [{**note, "status": "verified"}]}))
+    assert "1 passed" in ok(check(repo, store=store))
+    assert "1 passed" in ok(check(repo))
