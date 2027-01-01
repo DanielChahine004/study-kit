@@ -2674,3 +2674,10 @@ def test_bytecode_written_while_a_fact_runs_is_no_source(tmp_path):
     sources = (repo / "plan/overview.sources.md").read_text()
     assert "used.txt" in page
     assert ".pyc" not in page and "__pycache__" not in sources
+
+
+def test_an_avif_data_uri_payload_is_not_searched(tmp_path):
+    """The base64 of a picture may spell a home path; that is no text of the page."""
+    data = next(d for d in (ftyp(b"avif") + META + box(b"mdat", b"x" * pad + base64.b64decode("AA/home/")) for pad in range(3))
+                if "/" + "home/" in base64.b64encode(d).decode())
+    assert "data:image/avif" in built(look(tmp_path, AVIF_PICTURE, files={"figures/c.avif": data}))
