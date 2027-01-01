@@ -302,6 +302,17 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 - `test_a_divided_section_opens_with_a_paragraph`: R2, a section of three or more subsections has an opening paragraph.
 - `report/edits-<paper>.json` gains `new_words`, so a pulled joined word is caught; rerun `python -m studykit edits <paper>` once.
 
+### Overleaf sign-in (`python -m studykit overleaf-login`)
+
+The comment reader needs the session cookie of a signed-in Overleaf browser. Instead of copying it by hand:
+
+1. Once: `python -m studykit overleaf-login`. A browser window opens on Overleaf's sign-in page, on a profile kept for Overleaf alone. Sign in, then close the window (it closes itself after 10 minutes). The command then checks that the profile reaches your project list and writes the cookie to the cookie file (mode 600), printing where and when it expires, never the value.
+2. After that, renewal needs nobody: a comment read that finds the cookie expired runs `python -m studykit overleaf-login --refresh` once by itself (no window; one line on stderr says so) and reads again. A timer may run the same command. It exits 1 with `session expired: run overleaf-login` when Overleaf has signed the profile out; then repeat step 1.
+
+- The profile lives in `~/.local/share/studykit/overleaf-profile` (mode 700; `STUDYKIT_OVERLEAF_PROFILE` moves it), the cookie in `~/.config/studykit/overleaf-cookie` (`STUDYKIT_OVERLEAF_COOKIE`).
+- The profile is a credential, like the cookie file: whoever holds it is signed in as you. Never put it in a repository or in a backup that leaves the machine.
+- The browser is optional and not a dependency of the kit: Playwright's Chromium, `pip install playwright && playwright install chromium`, in this Python or in the one named by `STUDYKIT_BROWSER_PYTHON`. The sign-in window is that browser started as a plain program, so sign-in pages that refuse an automated browser accept it; only the check afterwards is automated. The window needs a display (`DISPLAY` or `WAYLAND_DISPLAY`).
+
 ## Added in 1.24
 
 - `review build <paper>`: the open Overleaf feedback (each sentence holding pending tracked changes, each open comment with an optional draft from `report/review-<paper>.json`) as items in `report/review-items-<paper>.json`, each placed on its PDF page with its sentence's boxes, for the paperstore viewer's Review tab. `review apply <paper>` carries out the decisions that tab writes (`report/review-decisions-<paper>.json`): it pulls, accepts tracked changes on Overleaf, puts back the old wording of declined ones, applies drafted or edited fixes, pushes, posts replies and resolves the threads; `--dry-run` prints that plan with no network and no file change. Needs the `review` extra (pymupdf). Details in `review.py`. Each item's `quote` is the PDF's words at its boxes. 1.25.1: items are placed on the draft (`build/<paper>-draft/draft.pdf`), the PDF the viewer shows. 1.25.2: `build` refuses a drafted reply that mentions our own rules or tools (the reviewer sees only Overleaf).

@@ -27,6 +27,8 @@ python -m studykit claims [paper] [--submission]   count the claims by the state
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
 python -m studykit review build|apply [paper]   the open Overleaf feedback as items for the paperstore Review tab, and carrying out its decisions (see review.py)
 python -m studykit feedback [paper]   append others' Overleaf edits to report/feedback-<paper>.jsonl; `feedback comments` reads comments from Overleaf, `feedback add` logs one by hand (see feedback.py)
+python -m studykit overleaf-login [--refresh]   sign in to Overleaf once in a private browser profile and write the session cookie
+                              the comment reader uses; --refresh renews it without a window (see ollogin.py)
 python -m studykit xref [paper]   write the cross-reference files between a paper and its supplement (see xref.py)
 python -m studykit snapshot <folder> <source> [commit] [-- path ...]   stamped copy of another repo's
                               code (see snapshot.py)"""
@@ -200,6 +202,7 @@ if __name__ == "__main__":
      "move": lambda: sys.exit(move.main(sys.argv[2:])),
      "feedback": lambda: sys.exit(feedback.main(sys.argv[2:])),
      "review": lambda: sys.exit(__import__("studykit.review", fromlist=["main"]).main(sys.argv[2:])),
+     "overleaf-login": lambda: sys.exit(__import__("studykit.ollogin", fromlist=["main"]).main(sys.argv[2:])),
      "edits": lambda: sys.exit(edits.main(sys.argv[2:])),
      "claims": lambda: sys.exit(__import__("studykit.sources", fromlist=["claims_main"]).claims_main(sys.argv[2:])),
      "hooks": lambda: sys.exit(__import__("studykit.prepush", fromlist=["main"]).main(sys.argv[2:] or ["status"]))}

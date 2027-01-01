@@ -90,8 +90,7 @@ def sentence_span(text, p):
 def read_project(paper, root=ROOT, get=None):
     """(pid, threads, ranges, users, docs {doc id: text}, files {doc id: path}) of the live project.
     A document with comments or changes that matches no .tex file of the remote's tip raises: pull first."""
-    h = None if get else olcomments.cookie()
-    get = get or (lambda p, raw=False: olcomments.fetch(p, h, raw=raw))
+    get = get or olcomments.reader()
     pid = olcomments.project_id(paper, root)
     threads, ranges = get(f"/project/{pid}/threads"), get(f"/project/{pid}/ranges")
     users = get(f"/project/{pid}/changes/users")
