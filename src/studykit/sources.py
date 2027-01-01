@@ -99,7 +99,8 @@ def _audit(event, args):
         rel = p.relative_to(ROOT).as_posix()
     except (ValueError, TypeError, OSError):
         return
-    if p.suffix != ".py" and "__pycache__" not in p.relative_to(ROOT).parts:
+    # bytecode is first written as NAME.pyc.NUMBER inside __pycache__, so the suffix alone misses it
+    if p.suffix not in (".py", ".pyc") and "__pycache__" not in p.relative_to(ROOT).parts:
         _reading[-1].add(rel)
 
 
