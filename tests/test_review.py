@@ -1,6 +1,8 @@
 """studykit.review: items from Overleaf's ranges and threads, placing them in a PDF, drafts, and apply."""
 import json
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -233,7 +235,7 @@ def test_place_keeps_the_pdf_words_at_the_boxes(tmp_path):
     doc.new_page().insert_text((72, 100), "a b c the bound falls fast here d e")
     doc.save(tmp_path / "t.pdf")
     items = [{"id": "s-1", "locate": "the bound falls fast here"}, {"id": "s-2", "locate": "nowhere at all in it"}]
-    lost = review.place(items, tmp_path / "t.pdf", tmp_path)
+    lost = review.place(items, tmp_path / "t.pdf")
     assert lost == ["s-2"] and items[0]["page"] == 1 and items[0]["quote"] == "the bound falls fast here"
     assert items[1]["quote"] == ""
 
@@ -246,3 +248,41 @@ def test_a_reply_never_mentions_our_own_process():
         review.with_drafts(item, bad)
     ok = {"c-1": {"kind": "reply", "reply": "Good catch, it's the error."}}
     assert review.with_drafts([{"id": "c-1", "kind": "comment"}], ok)[0]["draft"]["reply"].startswith("Good")
+
+
+def test_build_writes_only_the_items_file(tmp_path, monkeypatch):
+    pymupdf = pytest.importorskip("pymupdf")
+    (tmp_path / "paper").mkdir()
+    (tmp_path / "paper" / "a.tex").write_text(TEXT)
+    (tmp_path / "report").mkdir()
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 100), "Intro line. The bound falls fast here. Next one.")
+    pdf = tmp_path / "t.pdf"
+    doc.save(pdf)
+    ranges = [{"id": "d1", "ranges": {"comments": [{"op": {"c": "The bound falls fast here.", "p": TEXT.index("The"), "t": "t1"}}]}}]
+    threads = {"t1": {"messages": [{"content": "Which bound?", "timestamp": 1797500000000, "user": USERS[0]}]}}
+    monkeypatch.setattr(review, "paper_dir", lambda paper: "paper")
+    monkeypatch.setattr(review, "read_project", lambda *a, **k: ("P", threads, ranges, [], {"d1": TEXT}, {"d1": "a.tex"}))
+    before = set(tmp_path.rglob("*"))
+    review.build("paper", pdf, root=tmp_path)
+    assert set(tmp_path.rglob("*")) - before == {tmp_path / "report" / "review-items-paper.json"}
+    [it] = json.loads((tmp_path / "report" / "review-items-paper.json").read_text())["items"]
+    assert it["id"] == "c-t1" and it["page"] == 1 and it["quote"] == "the bound falls fast here" and it["boxes"]
+
+
+def cli(*args):
+    return subprocess.run([sys.executable, "-m", "studykit", "review", *args], capture_output=True, text=True)
+
+
+def test_the_phone_page_is_gone():
+    assert not (Path(review.__file__).parent / "review_page.html").exists()
+    for args in (["--help"], ["build", "--help"]):
+        r = cli(*args)
+        assert r.returncode == 0 and "--out" not in r.stdout and "index.html" not in r.stdout, r.stdout + r.stderr
+    assert "{build,apply}" in cli("--help").stdout
+
+
+@pytest.mark.parametrize("args", [["build", "--out", "somewhere"], ["publish"], ["apply", "--pdf", "x.pdf"]])
+def test_an_unknown_subcommand_or_option_fails_loudly(args):
+    r = cli(*args)
+    assert r.returncode == 2 and ("unrecognized arguments" in r.stderr or "invalid choice" in r.stderr), r.stderr
