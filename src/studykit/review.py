@@ -1,24 +1,20 @@
-r"""Review queue: the open Overleaf feedback on a paper, one item at a time, decided on a phone page.
+r"""Review queue: the open Overleaf feedback on a paper, one item at a time, decided in the paperstore viewer.
 
-    python -m studykit review build [paper] [--pdf PATH] [--out DIR]
+    python -m studykit review build [paper] [--pdf PATH]
     python -m studykit review apply [paper] [--dry-run] [--changes-others]
 
 Flow:
 1. `build` reads the live project (open comments and pending tracked changes, with the Overleaf cookie of
    studykit.olcomments), the drafts in report/review-<paper>.json and the built PDF (default
    build/<paper>-draft/draft.pdf, the draft the paperstore viewer shows, which must be newer than every
-   .tex file of the paper). It writes DIR (default
-   build/review-<paper>/): index.html, items.json and one picture per page that holds an item; the same
-   items go to report/review-items-<paper>.json, which the paperstore viewer's Review tab reads (each
-   item's "quote" holds the PDF's words at its boxes, so a viewer of another build of the PDF can check
-   them before marking). The Review tab writes the taps to report/review-decisions-<paper>.json itself.
+   .tex file of the paper). It writes report/review-items-<paper>.json, which the viewer's Review tab reads.
    Items: one per sentence holding pending tracked changes (id "s-<first change id>") and one per open
-   comment thread (id "c-<thread id>"), each placed on its PDF page with the sentence's boxes.
-2. DIR is published as a page with a database (collection `decisions`, one document per item id:
-   {"action": "approve" | "decline" | "comment", "note": text}). The page shows the whole page fitted to
-   the screen, the change and three buttons.
-3. The decisions are copied from that database to report/review-decisions-<paper>.json ({id: {...}}).
-4. `apply` carries out each decision not yet marked done. It takes the drafts from
+   comment thread (id "c-<thread id>"), each placed on its PDF page with the sentence's boxes; each item's
+   "quote" holds the PDF's words at its boxes, so a viewer of another build of the PDF can check them
+   before marking.
+2. The author decides each item in the Review tab, which writes report/review-decisions-<paper>.json
+   ({id: {"action": "approve" | "decline" | "edit" | "comment", ...}}) itself.
+3. `apply` carries out each decision not yet marked done. It takes the drafts from
    report/review-items-<paper>.json (what the decisions were made on). It pulls, reads the project, makes
    the local replacements and commits them, accepts tracked changes, pushes (`--changes-others` passes that
    flag to the push; without it the push stops on a sentence others wrote), posts replies, resolves.
@@ -48,11 +44,11 @@ Overleaf addresses (internal, as its editor used them on 17 Dec 2026; a changed 
 
 Needs pymupdf (study-kit's `review` extra).
 """
+import argparse
 import datetime
 import difflib
 import json
 import re
-import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -68,7 +64,6 @@ DRAFTS = "report/review-{paper}.json"
 DECISIONS = "report/review-decisions-{paper}.json"
 ITEMS = "report/review-items-{paper}.json"      # written by build, read by the paperstore viewer's Review tab
 LOG = "report/review-log-{paper}.jsonl"
-PAGE = Path(__file__).with_name("review_page.html")
 CONTEXT = 10        # words kept on each side of a change in the change box
 
 
@@ -116,7 +111,7 @@ def read_project(paper, root=ROOT, get=None):
 
 def _trim(segs):
     """segs: [(kind, text)] with kind '' | 'ins' | 'del'; plain text far from any change becomes '…'.
-    Returns [[kind, text]] for the page to draw (text is never markup)."""
+    Returns [[kind, text]] for the viewer to draw (text is never markup)."""
     out = []
     for n, (k, t) in enumerate(segs):
         if not t:
@@ -338,13 +333,13 @@ def merge_lines(boxes):
     return lines
 
 
-def place(items, pdf, out):
-    """Each item gains page (1-based) and boxes (fractions of the page); pages holding items are rendered
-    into out as page-<n>.jpg. Returns the ids that could not be placed (shown without a page)."""
+def place(items, pdf):
+    """Each item gains page (1-based) and boxes (fractions of the page). Returns the ids that could not be
+    placed (shown without a page)."""
     import pymupdf
     doc = pymupdf.open(pdf)
     words = pdf_words(doc)
-    lost, pages = [], set()
+    lost = []
     for it in items:
         hit, it["near"] = locate(words, plain_words(it["locate"])), False
         if not hit:      # not in the PDF (commented out, or no words): the page of the text that follows
@@ -362,15 +357,12 @@ def place(items, pdf, out):
         it["quote"] = " ".join(said)      # the PDF's words at the boxes: a viewer of another build checks them before marking
         it["boxes"] = [[round((x0 - 1) / r.width, 4), round((y0 - 1) / r.height, 4),
                         round((x1 + 1) / r.width, 4), round((y1 + 1) / r.height, 4)] for x0, y0, x1, y1 in merge_lines(boxes)]
-        pages.add(page)
-    for p in pages:
-        doc[p].get_pixmap(dpi=150).pil_save(out / f"page-{p + 1}.jpg", quality=70)
     return lost
 
 
 # ---------------------------------------------------------------- build
 
-def build(paper, pdf=None, out=None, root=ROOT, get=None):
+def build(paper, pdf=None, root=ROOT, get=None):
     root = Path(root)
     # the draft is the PDF the paperstore viewer shows (published to the drafts branch), so items are placed on it
     pdf = Path(pdf or root / "build" / f"{paper}-draft" / "draft.pdf")
@@ -379,27 +371,22 @@ def build(paper, pdf=None, out=None, root=ROOT, get=None):
     newest = max(f.stat().st_mtime for f in (root / paper_dir(paper)).rglob("*.tex"))
     if pdf.stat().st_mtime < newest:
         raise SystemExit(f"{pdf} is older than the paper's .tex files; rebuild it first")
-    out = Path(out or root / "build" / f"review-{paper}")
     pid, threads, ranges, users, docs, files = read_project(paper, root, get)
     df = root / DRAFTS.format(paper=paper)
     drafts = json.loads(df.read_text()) if df.exists() else {}
     items = with_drafts(comment_items(threads, ranges, docs, files) + suggestion_items(ranges, users, docs, files), drafts)
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    lost = place(items, pdf, out)
+    lost = place(items, pdf)
     items.sort(key=lambda it: (it["page"] or 10 ** 6, it["boxes"][0][1] if it["boxes"] else 0))
     for it in items:
         for k in ("locate", "after", "before", "near_text"):
             it.pop(k, None)
     payload = json.dumps({"paper": paper, "built": datetime.date.today().isoformat(), "items": items}, ensure_ascii=False, indent=1)
-    (out / "items.json").write_text(payload, encoding="utf-8")
     # the paperstore viewer's Review tab reads the items from the study repo; it writes the user's taps to DECISIONS
-    (root / ITEMS.format(paper=paper)).write_text(payload + "\n", encoding="utf-8")
-    shutil.copy(PAGE, out / "index.html")
+    itemf = root / ITEMS.format(paper=paper)
+    itemf.write_text(payload + "\n", encoding="utf-8")
     n_s = sum(it["kind"] == "suggestion" for it in items)
     print(f"{paper}: {len(items)} items ({n_s} sentences with suggestions, {len(items) - n_s} comments, "
-          f"{sum('draft' in it for it in items)} drafted) in {out}")
+          f"{sum('draft' in it for it in items)} drafted) in {itemf}")
     if lost:
         print(f"  not placed in the PDF (shown without a page): {lost}")
     return items
@@ -597,7 +584,7 @@ def apply(paper, root=ROOT, get=None, send=None, dry_run=False, changes_others=F
     root = Path(root)
     decf = root / DECISIONS.format(paper=paper)
     if not decf.exists():
-        raise SystemExit(f"{decf}: no decisions; copy them from the review page's database first")
+        raise SystemExit(f"{decf}: no decisions; decide the items in the paperstore viewer's Review tab, which writes this file")
     dec = json.loads(decf.read_text())
     itemf = root / ITEMS.format(paper=paper)
     if not itemf.exists():
@@ -684,17 +671,22 @@ def apply(paper, root=ROOT, get=None, send=None, dry_run=False, changes_others=F
 
 
 def main(args):
-    if not args or args[0] not in ("build", "apply"):
-        print(__doc__)
-        return 2
-    cmd, rest = args[0], args[1:]
-    opt = lambda k: rest[rest.index(k) + 1] if k in rest else None
-    values = {opt("--pdf"), opt("--out")}
-    paper = next((a for a in rest if not a.startswith("--") and a not in values), PAPERS[0])
-    if cmd == "build":
-        build(paper, opt("--pdf"), opt("--out"))
+    ap = argparse.ArgumentParser(prog="python -m studykit review", description=__doc__, allow_abbrev=False,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="write the items file", allow_abbrev=False)
+    b.add_argument("--pdf")
+    a = sub.add_parser("apply", help="carry out the decisions", allow_abbrev=False)
+    a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--changes-others", action="store_true")
+    for p in (b, a):
+        p.add_argument("paper", nargs="?")
+    o = ap.parse_args(args)
+    paper = o.paper or PAPERS[0]
+    if o.cmd == "build":
+        build(paper, o.pdf)
     else:
-        apply(paper, dry_run="--dry-run" in rest, changes_others="--changes-others" in rest)
+        apply(paper, dry_run=o.dry_run, changes_others=o.changes_others)
     return 0
 
 

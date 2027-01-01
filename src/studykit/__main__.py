@@ -25,7 +25,7 @@ python -m studykit references --from-store [--replace] | --adopt   the same from
 python -m studykit claims [paper] [--submission]   count the claims by the state of the passage each rests on (verified,
                               unchecked, disputed, no PDF); --submission exits 1 and names each one not verified
 python -m studykit edits [paper]   report/edits-<paper>.json: the sentences others edited on Overleaf (see edits.py)
-python -m studykit review build|apply [paper]   the open Overleaf feedback as a phone review page, and carrying out its decisions (see review.py)
+python -m studykit review build|apply [paper]   the open Overleaf feedback as items for the paperstore Review tab, and carrying out its decisions (see review.py)
 python -m studykit feedback [paper]   append others' Overleaf edits to report/feedback-<paper>.jsonl; `feedback comments` reads comments from Overleaf, `feedback add` logs one by hand (see feedback.py)
 python -m studykit xref [paper]   write the cross-reference files between a paper and its supplement (see xref.py)
 python -m studykit snapshot <folder> <source> [commit] [-- path ...]   stamped copy of another repo's
