@@ -140,7 +140,10 @@ def main(args):
     if args and args[0] == "comments":
         from studykit import olcomments
         return olcomments.main(args[1:])
-    paper = next((a for a in args if not a.startswith("-")), next(iter(PAPERS), "paper"))
+    ap = argparse.ArgumentParser(prog="python -m studykit feedback", allow_abbrev=False,
+                                 epilog="also: `feedback add` and `feedback comments`, each with its own --help")
+    ap.add_argument("paper", nargs="?")
+    paper = ap.parse_args(args).paper or next(iter(PAPERS), "paper")
     n = write(paper)
     print(f"{paper}: {n} entr{'y' if n == 1 else 'ies'} added to {FILE.format(paper=paper)}")
     return 0

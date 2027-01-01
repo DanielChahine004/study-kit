@@ -150,7 +150,7 @@ def test_a_broken_browser_answer_is_not_echoed(monkeypatch):
 
 def test_the_command_is_registered():
     r = subprocess.run([sys.executable, "-m", "studykit", "overleaf-login", "--nosuch"], capture_output=True, text=True)
-    assert r.returncode == 2 and "usage: python -m studykit overleaf-login [--refresh]" in r.stderr
+    assert r.returncode == 2 and "usage: python -m studykit overleaf-login [-h] [--refresh]" in r.stderr
 
 
 # ---------------------------------------------------------------- the comment reader's renewal

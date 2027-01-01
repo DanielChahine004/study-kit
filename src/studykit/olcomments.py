@@ -36,6 +36,7 @@ accepted or rejected, with who suggested what. It also reads
 The project id comes from the URL of the paper's Overleaf git remote. `pull` runs this read after the
 edit log when kit.toml has `[overleaf] comments = true`, and writes the pending list with `pending = true`.
 """
+import argparse
 import datetime
 import json
 import os
@@ -249,8 +250,12 @@ def write_pending(paper, rem=None, root=ROOT, get=None):
 
 
 def main(args):
-    paper = next((a for a in args if not a.startswith("-")), next(iter(PAPERS), "paper"))
-    if "--pending" in args:
+    ap = argparse.ArgumentParser(prog="python -m studykit feedback comments", allow_abbrev=False)
+    ap.add_argument("paper", nargs="?")
+    ap.add_argument("--pending", action="store_true", help="write the pending suggestions instead")
+    o = ap.parse_args(args)
+    paper = o.paper or next(iter(PAPERS), "paper")
+    if o.pending:
         n = write_pending(paper)
         print(f"{paper}: {n} sentence(s) with pending suggestions in {PENDING.format(paper=paper)}")
         return 0

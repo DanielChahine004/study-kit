@@ -6,8 +6,8 @@ import re
 
 import pytest
 
-from test_overview import (ALL, DRAWN, OUT_SVG, PICTURE, SVG, body, built, drawing, git, look, png, project, refused,
-                           run, sub)
+from test_overview import (ALL, AVIF, AVIF_PICTURE, DRAWN, META, OUT_SVG, PICTURE, SVG, body, box, built, drawing, ftyp,
+                           git, look, png, project, refused, run, sub)
 
 DARK = b'<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"/>'
 SVG_PICTURE = PICTURE.replace("a.png", "b.svg")
@@ -165,3 +165,10 @@ def test_named_drawings_may_write_dark_variants(tmp_path):
               f"    out.write_bytes({SVG!r})\n    out.with_name(out.stem + '.dark.svg').write_bytes({DARK!r})\n")
     page = built(drawing(tmp_path, script, sub('format = "svg"', 'format = "svg"\nname = "one"', DRAWN)))
     assert f'srcset="{uri(DARK)}"' in page
+
+
+def test_an_avif_picture_takes_its_dark_sibling(tmp_path):
+    dark = ftyp(b"avif") + META + box(b"mdat", b"dark pixels")
+    page = built(look(tmp_path, AVIF_PICTURE, files={"figures/c.avif": AVIF, "figures/c.dark.avif": dark}))
+    assert (f'<picture><source media="(prefers-color-scheme: dark)" srcset="{uri(dark, "avif")}">'
+            f'<img src="{uri(AVIF, "avif")}" alt="a head slice"></picture>') in page

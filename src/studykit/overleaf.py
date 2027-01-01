@@ -43,6 +43,7 @@ project id is the hex string in its URL). Authentication is a Git token from Ove
 settings, which git asks for on the first fetch (username `git`); keep it in a credential helper,
 never in the repository. Never `git push overleaf` by hand: that sends the whole study.
 """
+import argparse
 import difflib
 import json
 import os
@@ -528,22 +529,27 @@ def init(project_id, paper=None, url=None, root=ROOT, rem=None):
 
 
 def main(argv):
-    args = [a for a in argv if not a.startswith("-")]
-    if not args or args[0] not in ("push", "pull", "init", "edits"):
-        print(__doc__)
-        return 2
-    if args[0] == "init":
-        if len(args) < 2:
-            print("usage: python -m studykit.overleaf init <project-id> [paper]")
-            return 2
-        return init(args[1], args[2] if len(args) > 2 else None)
-    paper = args[1] if len(args) > 1 else next(iter(PAPERS))
-    if args[0] == "edits":
+    """An option a command does not take is refused (exit 2) before anything runs, and `--help` only prints."""
+    ap = argparse.ArgumentParser(prog="python -m studykit.overleaf", description=__doc__, allow_abbrev=False,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    parsers = {name: sub.add_parser(name, allow_abbrev=False) for name in ("push", "pull", "init", "edits")}
+    parsers["push"].add_argument("--adopt", action="store_true")
+    parsers["push"].add_argument("--changes-others", action="store_true")
+    parsers["pull"].add_argument("--accept", action="store_true")
+    parsers["init"].add_argument("project_id", metavar="project-id")
+    for p in parsers.values():
+        p.add_argument("paper", nargs="?")
+    o = ap.parse_args(argv)
+    if o.cmd == "init":
+        return init(o.project_id, o.paper)
+    paper = o.paper or next(iter(PAPERS))
+    if o.cmd == "edits":
         from studykit import edits
         return edits.main([paper])
-    if args[0] == "push":
-        return push(paper, adopt="--adopt" in argv, changes_others="--changes-others" in argv)
-    return pull(paper, accept="--accept" in argv)
+    if o.cmd == "push":
+        return push(paper, adopt=o.adopt, changes_others=o.changes_others)
+    return pull(paper, accept=o.accept)
 
 
 if __name__ == "__main__":

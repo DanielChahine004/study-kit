@@ -25,6 +25,7 @@ this one). Install: `pip install playwright && playwright install chromium`.
 """
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import os
@@ -249,11 +250,11 @@ def login(browser: Browser | None = None, profile: ProfileDir | None = None, des
 
 def main(args: list[str]) -> int:
     """`overleaf-login [--refresh]`: 0 and one line, or 1 with the cause on stderr."""
-    if set(args) - {"--refresh"}:
-        print(f"usage: {COMMAND} [--refresh]", file=sys.stderr)
-        return 2
+    ap = argparse.ArgumentParser(prog=COMMAND, allow_abbrev=False)
+    ap.add_argument("--refresh", action="store_true", help="no window: renew the session and rewrite the cookie file")
+    o = ap.parse_args(args)
     try:
-        if "--refresh" in args:
+        if o.refresh:
             print("session renewed; " + _line(cookie_file(), refresh()))
         else:
             print("signed in; " + _line(cookie_file(), login()))

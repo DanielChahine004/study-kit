@@ -298,6 +298,8 @@ The markers `slow` and `release` are registered by the kit's pytest plugin.
 
 ## Next release
 
+- `python -m studykit.overleaf`, `feedback`, `feedback comments`, `overleaf-login`, `status`, `bump` and `sync` act
+  on nothing when given `--help` (exit 0) or an option they do not take (exit 2); before, some ignored it and ran.
 - The `overview` page follows the viewer's light or dark theme. What a project's figure script should do: for a
   picture `NAME.svg` or `NAME.png`, also write `NAME.dark.svg` or `.png` beside it, at the same size (for a `draw` script: `OUT`'s
   sibling, `out.with_name(out.stem + ".dark" + out.suffix)`), and commit it unless `produced_by` makes it. A

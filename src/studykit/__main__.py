@@ -32,6 +32,7 @@ python -m studykit overleaf-login [--refresh]   sign in to Overleaf once in a pr
 python -m studykit xref [paper]   write the cross-reference files between a paper and its supplement (see xref.py)
 python -m studykit snapshot <folder> <source> [commit] [-- path ...]   stamped copy of another repo's
                               code (see snapshot.py)"""
+import argparse
 import json
 import os
 import re
@@ -171,6 +172,14 @@ def sync():
     print(f"study-kit updated v{__version__} -> {new}: commit pixi.toml, pixi.lock and the rules copy")
 
 
+def no_arguments(cmd: str, run):
+    """`run`, for a command that takes nothing: `--help` or any argument stops it before it acts."""
+    def parsed():
+        argparse.ArgumentParser(prog=f"python -m studykit {cmd}", allow_abbrev=False).parse_args(sys.argv[2:])
+        run()
+    return parsed
+
+
 def references_cmd(args: list[str]) -> None:
     """`references`, refusing a flag it does not know."""
     flags = args[:args.index("--entry") + 1] if "--entry" in args else args   # --entry takes the keys after it
@@ -193,7 +202,8 @@ if __name__ == "__main__":
     if cmd in ("-h", "--help", "help"):
         print(__doc__)
         sys.exit(0)
-    commands = {"status": lambda: print(status_line()), "rules": lambda: rules_cmd(sys.argv[2:]), "bump": bump, "sync": sync,
+    commands = {"status": no_arguments("status", lambda: print(status_line())), "rules": lambda: rules_cmd(sys.argv[2:]),
+     "bump": no_arguments("bump", bump), "sync": no_arguments("sync", sync),
      "reflow": lambda: reflow.main(sys.argv[2:]), "snapshot": lambda: snapshot_cmd(sys.argv[2:]),
      "overview": lambda: sys.exit(__import__("studykit.overview", fromlist=["main"]).main(sys.argv[2:])),
      "purpose": lambda: purpose.main(sys.argv[2:]), "register": lambda: register.main(sys.argv[2:]),
