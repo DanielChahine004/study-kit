@@ -3,6 +3,7 @@ r"""A project's one-page overview, built so that no number is typed and changed 
     python -m studykit overview check|build [--claude FILE] [--forbid REGEX ...] [--draw]
     python -m studykit overview confirm SECTION [the same options]
     python -m studykit overview example        print a starter plan/overview.toml
+    python -m studykit overview value          slots on stdin, traced values on stdout (--help says the fields)
 
 `check` lists every refusal (exit 1) or every block whose wording to check (exit 0). Both `check` and
 `build` print each measure of the Objective, as `measure "NAME" is shown in section "ID"`, or with "not shown
@@ -648,8 +649,19 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
         where["tag"] = entry["tag"]
     if not where:
         raise OverviewError("no row selector: give where = {...} or tag = \"...\"")
-    rows = read_rows(path, entry.get("rows"))
-    text_file = path.suffix.lower() != ".json"
+    value, said = one_cell(rel, read_rows(path, entry.get("rows")), where, column)
+    found = check_value(Value(name, shown(value, entry.get("format")), f"{column} at {said}", (rel,),
+                              number=numeric(value)))
+    if isinstance(value, str) and found.number is None and not entry.get("text"):
+        raise OverviewError(f"the cell holds {value!r}, not a number: set text = true if the word is meant")
+    return found
+
+
+def one_cell(rel: RelPath, rows: list[dict], where: dict, column: str,
+             by_json_text: bool = False) -> tuple[object, str]:
+    """The cell at `column` of the one row of `rows` (the result file `rel`) that `where` selects, and the selector
+    said in words. `by_json_text`: the wanted values are text, and a JSON cell that is no string matches its JSON text."""
+    text_file = Path(rel).suffix.lower() != ".json"
     get = (lambda r, k: (r.get(k) is not None, r.get(k))) if text_file else dotted
     for key in (*where, column):
         if not any(get(r, key)[0] for r in rows):
@@ -659,6 +671,8 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
         found, have = get(row, key)
         if text_file:
             return found and have == str(want)
+        if by_json_text and isinstance(have, (bool, int, float, type(None))):
+            return found and json.dumps(have) == want
         return found and have == want and isinstance(have, bool) == isinstance(want, bool)
 
     hits = [r for r in rows if all(same(r, k, v) for k, v in where.items())]
@@ -668,11 +682,114 @@ def from_file(root: Path, name: EntryName, entry: dict) -> Value:
     found, value = get(hits[0], column)
     if not found:
         raise OverviewError(f"no column {column!r} in the row {said} of {rel}")
-    found = check_value(Value(name, shown(value, entry.get("format")), f"{column} at {said}", (rel,),
-                              number=numeric(value)))
-    if isinstance(value, str) and found.number is None and not entry.get("text"):
-        raise OverviewError(f"the cell holds {value!r}, not a number: set text = true if the word is meant")
-    return found
+    return value, said
+
+
+@dataclass(frozen=True)
+class Source:
+    """A result file as `value` traces it."""
+    file: RelPath                    # the file that holds the numbers (a link's target)
+    path: Path
+    commit: str                      # HEAD of the repository that holds it
+    blob: str                        # its blob id at that commit
+
+
+def traced(root: Path, rel: str) -> Source:
+    """The project's file `rel`, refused unless it, and a link to it, are tracked and hold what HEAD holds."""
+    project_file(root, rel, "result file")
+
+    def asked(name: str, *args: str) -> str:
+        done = git_file(root, name, *args)
+        if done.returncode:
+            raise OverviewError(f"git cannot check {name}: {done.stderr.strip()}")
+        return done.stdout.strip()
+
+    names = both(root, rel, "result file")
+    for name in names:
+        if asked(name, "status", "--porcelain"):
+            raise OverviewError(f"result file {name} has uncommitted changes")
+    real = (root / rel).resolve()
+    file = RelPath(real.relative_to(root).as_posix())
+    repo = repository(root, file)
+    ids = git(repo, "rev-parse", "HEAD", f"HEAD:./{real.relative_to(repo).as_posix()}")
+    if ids.returncode:
+        raise OverviewError(f"result file {file} has uncommitted changes: HEAD does not hold it")
+    commit, blob = ids.stdout.split()
+    if asked(file, "hash-object") != blob:        # also where git status was told to look away
+        raise OverviewError(f"result file {file} has uncommitted changes")
+    return Source(file, real, commit, blob)
+
+
+def once(cache: dict, key: object, make: Callable[[], object]) -> object:
+    """`make()`, run once per key; its refusal is kept and raised again."""
+    if key not in cache:
+        try:
+            cache[key] = (make(), None)
+        except Exception as e:
+            cache[key] = (None, e)
+    got, error = cache[key]
+    if error is not None:
+        raise error
+    return got
+
+
+def slot_value(root: Path, line: bytes, cache: dict) -> dict:
+    """The answer to one slot line of `value`."""
+    try:
+        slot = json.loads(line.decode("utf-8"))
+    except ValueError as e:
+        raise OverviewError(f"the line is not a JSON object: {e}") from e
+    if not isinstance(slot, dict):
+        raise OverviewError("the line is not a JSON object")
+    table(slot, "slot", {"file": str, "col": str}, {"slot": str, "where": str, "tag": str, "rows": str, "fmt": str})
+    if "where" in slot and "tag" in slot:
+        raise OverviewError("give where or tag, not both")
+    if "where" in slot:
+        key, colon, want = slot["where"].partition(":")
+        if not (key and colon):
+            raise OverviewError(f"where {slot['where']!r}: written COL:VALUE")
+        where = {key: want}
+    elif "tag" in slot:
+        where = {"tag": slot["tag"]}
+    else:
+        raise OverviewError("no row selector: give where or tag (rows only names the key of a JSON file's rows)")
+    column, spec, rows_key = slot["col"], slot.get("fmt"), slot.get("rows")
+    if spec == "":
+        raise OverviewError("fmt is empty: leave it out for the cell's own text")
+    source = once(cache, slot["file"], lambda: traced(root, slot["file"]))
+    rows = once(cache, (source.path, rows_key), lambda: read_rows(source.path, rows_key))
+    value, _ = one_cell(source.file, rows, where, column, by_json_text="where" in slot)
+    text = check_value(Value(EntryName("slot"), shown(value, spec, "fmt"), "", ())).text
+    check_value(Value(EntryName("slot"), str(value), "", ()))
+    if source.path.suffix.lower() != ".json":            # a CSV or TSV cell is all text
+        value = as_number(value)
+    said = [f"{k}={v}" for k, v in where.items()] + ([f"rows={rows_key}"] if rows_key is not None else [])
+    return {"value": value, "text": text, "file": source.file, "commit": source.commit, "blob": source.blob,
+            "col": column, "row": ", ".join(said)}
+
+
+def as_number(cell: str) -> int | float | str:
+    """A text cell as the number it holds, else the word itself; refused where it is not finite."""
+    try:
+        number = float(cell)
+    except ValueError:
+        return cell
+    if not math.isfinite(number):
+        raise OverviewError(f"the cell holds {cell!r}: no value")
+    return int(cell) if re.fullmatch(r"\s*[+-]?\d+\s*", cell) else number
+
+
+def values(root: Path, lines: list[bytes]) -> int:
+    """`value`: one output line per slot line, in order; exit status 1 where any is an error."""
+    cache, status = {}, 0
+    for line in lines:
+        try:
+            out = slot_value(root, line, cache)
+        except Exception as e:           # every slot gets its line, whatever refused it
+            said = str(e) if isinstance(e, OverviewError) else f"{type(e).__name__}: {e}"
+            out, status = {"error": " ".join(said.split())}, 1
+        print(json.dumps(out, allow_nan=False))
+    return status
 
 
 def numeric(value: object) -> float | None:
@@ -692,10 +809,10 @@ def numeric(value: object) -> float | None:
     return int(number) if isinstance(value, int) else number
 
 
-def check_format(spec: str) -> None:
+def check_format(spec: str, word: str = "format") -> None:
     """Refuse a format spec that could put digits of its own on the page."""
     if not FORMAT.fullmatch(spec):
-        raise OverviewError(f"format {spec!r}: only a sign, a thousands separator, a precision and a type")
+        raise OverviewError(f"{word} {spec!r}: only a sign, a thousands separator, a precision and a type")
 
 
 def unsigned_zero(text: str) -> str:
@@ -725,23 +842,25 @@ def count_words(text: str) -> int:
     return total
 
 
-def shown(value: object, spec: str | None) -> str:
-    """A cell as page text, formatted with `spec`; a text cell with a spec is read as a number first."""
+def shown(value: object, spec: str | None, word: Literal["format", "fmt"] = "format") -> str:
+    """A cell as page text, formatted with `spec`; a text cell with a spec is read as a number first. `word` is what
+    the caller calls a spec, for the refusals."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)) or value == "":
         raise OverviewError(f"the cell holds {value!r}, not a number or a word (no value)")
     if isinstance(value, str) and CONTROL.search(value):
         raise OverviewError(f"the cell holds {value!r}: a control character")
     if spec is None:
         if isinstance(value, float):
-            raise OverviewError(f"{value!r} needs a format (for example format = \".2f\")")
+            need = 'a format (for example format = ".2f")' if word == "format" else "fmt (for example .2f)"
+            raise OverviewError(f"{value!r} needs {need}")
         return str(value)
-    check_format(spec)
+    check_format(spec, word)
     number = value
     if isinstance(value, str):
         try:
             number = int(value) if spec.endswith("d") else float(value)
         except ValueError as e:
-            raise OverviewError(f"the cell holds {value!r}, not a number (no value to format)") from e
+            raise OverviewError(f"the cell holds {value!r}, not a number (no value {'to format' if word == 'format' else 'for fmt'})") from e
     if isinstance(number, float) and not math.isfinite(number):
         raise OverviewError(f"the cell holds {value!r}: no value")
     try:
@@ -749,7 +868,8 @@ def shown(value: object, spec: str | None) -> str:
     except OverflowError as e:
         raise OverviewError("it holds an integer too large for a number") from e
     except ValueError as e:
-        raise OverviewError(f"format {spec!r} does not fit {value!r}: {e}") from e
+        why = f": {e}" if word == "format" else ""          # Python's own words say "format"
+        raise OverviewError(f"{word} {spec!r} does not fit {value!r}{why}") from e
 
 
 def date_value(name: EntryName, entry: dict) -> Value:
@@ -2059,6 +2179,10 @@ commands:
   build             check, then write the page
   confirm SECTION   record that the project's owner has checked SECTION's wording against its present numbers
   example           print a starter plan/overview.toml to copy and edit
+  value             one JSON slot per stdin line -> one traced value per line: {"file", "col", "where": "COL:VALUE"
+                    or "tag", "rows": JSON key, "fmt"} -> {"value", "text", "file", "commit", "blob", "col", "row"}
+                    or {"error"}; exit 1 where any is an error. A file with uncommitted changes is refused.
+                    VALUE matches a JSON number, true, false or null by its JSON text
 
 files, under the project root (the nearest folder with kit.toml, else the current one):
   reads   plan/overview.toml, the result files and pictures it names, kit.toml where there is one, and
@@ -2087,7 +2211,8 @@ def command(argv: list[str]) -> int:
     """`main` without its last resort."""
     ap = argparse.ArgumentParser(prog="python -m studykit overview", description="a project's checked one-page overview",
                                  epilog=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("check", "build", "confirm", "example"), help="see below")
+    ap.add_argument("command", choices=("check", "build", "confirm", "example", "value"),
+                    help="see below")
     ap.add_argument("section", nargs="?", help="the section id, for confirm")
     ap.add_argument("--claude", default="CLAUDE.md", metavar="FILE",
                     help="the file inside the project that holds the ## Objective section (default: CLAUDE.md)")
@@ -2096,10 +2221,13 @@ def command(argv: list[str]) -> int:
     ap.add_argument("--draw", action="store_true", help="check: run the drawing scripts too, as build and confirm do")
     a = ap.parse_args(argv)
     if (a.command == "confirm") != (a.section is not None):
-        ap.error("confirm takes one SECTION; check, build and example take none")
+        ap.error("confirm takes one SECTION; check, build, example and value take none")
     if a.command == "example":
         print(EXAMPLE, end="")
         return 0
+    if a.command == "value":
+        lines = sys.stdin.buffer.read().split(b"\n")
+        return values(config.root().resolve(), lines[:-1] if lines[-1] == b"" else lines)
     from studykit.overview_page import render_html, render_sources, typed_lines
     root = config.root().resolve()
     try:
