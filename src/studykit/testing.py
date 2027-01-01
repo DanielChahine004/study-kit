@@ -8,7 +8,8 @@ parametrised over the papers kit.toml lists. A repository's own tests sit beside
 and can add to these; a check a repository needs to relax is relaxed in kit.toml, not by
 editing the kit.
 
-- sources:  every \\fact and \\claim holds, sources.tex is current (writing rules E1, E3, E4)
+- sources:  every \\fact and \\claim holds, sources.tex and the source list
+            (report/sources-<paper>.json) are current (writing rules E1, E3, E4)
 - figures:  vector PDF, the papers' faces, drawn at the width it prints at
 - build:    no undefined or doubled reference, no line into the margin; venue limits
 - prose:    abbreviations spelled out at first use (S1), units joined by a thin space, no em-dash (R10),
@@ -132,6 +133,73 @@ def test_sources_are_current(paper):
     from studykit import sources as S
     assert (ROOT / config.paper_dir(paper, _CFG) / "sources.tex").read_text() == S.render_tex(paper, _facts(paper)), \
         f"{paper}/sources.tex is stale: run step3_outputs/sources.py {paper}"
+
+
+def _without_commits(data):
+    """The source list with every "commit" value blanked."""
+    if isinstance(data, dict):
+        return {k: "" if k == "commit" else _without_commits(v) for k, v in data.items()}
+    return [_without_commits(v) for v in data] if isinstance(data, list) else data
+
+
+def _first_difference(stored, now, at=""):
+    """The first key at which two source lists differ, in the present list's order, or None."""
+    if isinstance(stored, dict) and isinstance(now, dict):
+        for k in list(now) + [k for k in stored if k not in now]:
+            key = f"{at}.{k}" if at else k
+            if k not in stored or k not in now:
+                return f"{key} (only in the {'present paper' if k in now else 'stored list'})"
+            if found := _first_difference(stored[k], now[k], key):
+                return found
+        return None
+    if isinstance(stored, list) and isinstance(now, list):
+        if len(stored) != len(now):
+            return f"{at} ({len(stored)} stored, {len(now)} now)"
+        return next((found for i, (a, b) in enumerate(zip(stored, now)) if (found := _first_difference(a, b, f"{at}[{i}]"))), None)
+    return None if stored == now else at
+
+
+# render_json as `write` computes it, one paper in a new process: in the test session a file that a cached loader
+# already read is not opened again, so it would be missing from the facts' "reads"
+_RENDER_LIST = """
+import json, sys
+from pathlib import Path
+from studykit import sources as S
+paper, out, aliases = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+S.aliases = lambda _: aliases
+Path(out).write_text(S.render_json(paper, S.facts(paper), S.uses(paper)), encoding="utf-8")
+"""
+
+
+def _present_list(paper, aliases):
+    """The source list of the present paper, with the given aliases in place of a paper store's."""
+    kit = str(Path(__file__).resolve().parents[1])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [kit, os.environ.get("PYTHONPATH")]))}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "list.json"
+        r = subprocess.run([sys.executable, "-c", _RENDER_LIST, paper, str(out), json.dumps(aliases)],
+                           cwd=ROOT, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, f"{paper}: its source list cannot be computed:\n{r.stdout}{r.stderr}"
+        return json.loads(out.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("paper", PAPERS, **_ids)
+def test_source_list_is_current(paper):
+    """report/sources-<paper>.json is what studykit.sources would write for the present paper.
+
+    Not compared: every "commit" field (a new commit alone must not make the list stale), and
+    "aliases", which only a paper store can give: the stored ones are used to render the other
+    fields, so the result is the same with and without a store. The .md written beside the list is
+    not compared either (its commit links are inline)."""
+    name = f"report/sources-{paper}.json"
+    if not (ROOT / name).exists():
+        pytest.skip(f"no {name} yet")
+    stored = json.loads((ROOT / name).read_text(encoding="utf-8"))
+    now = _present_list(paper, stored.get("aliases", {}))
+    stored.pop("aliases", None)
+    now.pop("aliases")
+    key = _first_difference(_without_commits(stored), _without_commits(now))
+    assert key is None, f"{name} is stale: run step3_outputs/sources.py {paper} (first difference: {key})"
 
 
 @pytest.mark.parametrize("paper", [p for p in PAPERS if "facts" in _CFG["papers"][p]], **_ids)
